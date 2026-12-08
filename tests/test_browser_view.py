@@ -77,9 +77,10 @@ def test_other_controls_are_not_pay_controls(shop, page):
     page.click("[data-product=milk-1l] button")
     page.goto(f"{shop}/cart")
     view = observe(page)
-    for line in view.elements:
-        if '"Checkout"' in line:
-            assert not looks_like_pay_control(page, int(re.match(r"\[(\d+)\]", line).group(1)))
+    checkout_lines = [line for line in view.elements if '"Checkout"' in line]
+    assert checkout_lines  # the loop below must have something to check
+    for line in checkout_lines:
+        assert not looks_like_pay_control(page, int(re.match(r"\[(\d+)\]", line).group(1)))
 
 
 def test_the_qr_code_is_listed_on_the_payment_page(checkout_page):

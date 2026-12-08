@@ -38,9 +38,11 @@ class ApprovalDesk:
 
     def seek(self, total, summary, page_text=""):
         total = int(total)
+        self.gate.start_seeking(total)  # an earlier yes to a different total no longer counts
         earlier = self.gate.already_answered(total)
         if earlier == "approve":
-            return APPROVED  # same total as before, e.g. after a gateway error: no new question
+            self.gate.approve(total)  # the same total as before, e.g. after a gateway error: no new question
+            return APPROVED
         if earlier:
             return DECLINED if earlier != NO_ANSWER else NO_ANSWER
 
@@ -51,7 +53,7 @@ class ApprovalDesk:
 
         reply = self.chat.request_approval(total, summary)
         approval_requests = 1
-        for _ in range(MAX_ROUNDS):
+        for round_number in range(MAX_ROUNDS):
             if reply is None:
                 self.records.append(ApprovalRecord(total, None, NO_ANSWER))
                 self.gate.refuse(total, NO_ANSWER)
@@ -86,8 +88,14 @@ class ApprovalDesk:
                 self.gate.refuse(total, OVER_LIMIT)
                 return OVER_LIMIT
 
+            if round_number == MAX_ROUNDS - 1:
+                break  # nothing more to ask: we would not read the answer
+
             if reading.kind == "question":
-                answer = self.answer(reading.question or reply, page_text, total)
+                try:
+                    answer = self.answer(reading.question or reply, page_text, total)
+                except llm.LLMError:
+                    answer = f"I can't look that up right now. The total is ₹{total}."
                 reply = self.chat.ask(f"{answer}\nShall I go ahead and pay ₹{total}?")
             elif reading.kind == "change":
                 reply = self.chat.ask(

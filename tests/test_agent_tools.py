@@ -43,9 +43,9 @@ class Chat:
         self.qrs.append((png_bytes, amount_inr))
 
 
-def make_agent(shop, page, chat, intent="purchase", payment_mode="after_approval", **kwargs):
+def make_agent(shop, page, chat, intent="purchase", payment_mode="after_approval", now=None, **kwargs):
     brief = TaskBrief("t", intent, [{"name": "milk 1 L", "qty": 1}], shop, PHONE, payment_mode, "goal", **kwargs)
-    return BrowserAgent(brief, page, chat)
+    return BrowserAgent(brief, page, chat, **({"now": now} if now else {}))
 
 
 def orders(shop):
@@ -174,6 +174,67 @@ def test_no_otp_ends_the_run_as_no_answer(shop, page):
         agent._dispatch("fill_otp", {"ref": ref})
     assert agent.result.status == "no_answer" and agent.result.otps_used == 1
     assert agent.ended and "Nothing was paid" in chat.said[-1]
+
+
+class Clock:
+    def __init__(self):
+        self.t = 1000.0
+
+    def __call__(self):
+        return self.t
+
+
+def test_the_code_is_typed_again_without_asking_while_it_is_young(shop, page):
+    chat, clock = Chat(otp=lambda: latest_otp(PHONE, shop)), Clock()
+    agent = make_agent(shop, page, chat, now=clock)
+    ref = reach_otp_input(shop, page, agent)
+    agent._dispatch("fill_otp", {"ref": ref, "new_code_sent": True})
+    code = latest_otp(PHONE, shop)
+    page.fill("input[name=otp]", "")
+    clock.t += 89
+    assert agent._dispatch("fill_otp", {"ref": ref, "new_code_sent": False}).startswith("Typed the user's code")
+    assert page.input_value("input[name=otp]") == code
+    assert chat.otp_calls == [PHONE] and agent.result.otps_used == 1
+
+
+def test_an_old_code_is_asked_for_again_even_if_the_site_sent_nothing_new(shop, page):
+    chat, clock = Chat(otp=lambda: latest_otp(PHONE, shop)), Clock()
+    agent = make_agent(shop, page, chat, now=clock)
+    ref = reach_otp_input(shop, page, agent)
+    agent._dispatch("fill_otp", {"ref": ref, "new_code_sent": True})
+    clock.t += 90
+    agent._dispatch("fill_otp", {"ref": ref, "new_code_sent": False})
+    assert len(chat.otp_calls) == 2 and agent.result.otps_used == 2
+
+
+def test_a_new_code_from_the_site_is_always_asked_for(shop, page):
+    chat, clock = Chat(otp=lambda: latest_otp(PHONE, shop)), Clock()
+    agent = make_agent(shop, page, chat, now=clock)
+    ref = reach_otp_input(shop, page, agent)
+    agent._dispatch("fill_otp", {"ref": ref, "new_code_sent": True})
+    agent._dispatch("fill_otp", {"ref": ref, "new_code_sent": True})
+    agent._dispatch("fill_otp", {"ref": ref})  # the flag left out counts as a new code
+    assert len(chat.otp_calls) == 3
+
+
+def test_nothing_remembered_means_ask_even_when_the_model_says_no_new_code(shop, page):
+    chat = Chat(otp=lambda: latest_otp(PHONE, shop))
+    agent = make_agent(shop, page, chat)
+    ref = reach_otp_input(shop, page, agent)
+    agent._dispatch("fill_otp", {"ref": ref, "new_code_sent": False})
+    assert len(chat.otp_calls) == 1
+
+
+def test_the_fifth_request_for_a_code_ends_the_run_as_failed(shop, page):
+    chat = Chat(otp=lambda: latest_otp(PHONE, shop))
+    agent = make_agent(shop, page, chat)
+    ref = reach_otp_input(shop, page, agent)
+    for _ in range(4):
+        agent._dispatch("fill_otp", {"ref": ref, "new_code_sent": True})
+    with pytest.raises(RunEnded):
+        agent._dispatch("fill_otp", {"ref": ref, "new_code_sent": True})
+    assert len(chat.otp_calls) == 4
+    assert agent.result.status == "failed" and "Nothing was paid" in chat.said[-1]
 
 
 @pytest.mark.parametrize("status", ["answered", "not_found", "failed"])
