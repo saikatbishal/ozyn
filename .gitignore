@@ -2,7 +2,7 @@
 runs/
 .venv/
 __pycache__/
-eval_results.json
 screenshot.png
 payment_qr.png
 one.json
+.vscode/
