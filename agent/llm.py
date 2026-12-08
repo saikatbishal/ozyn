@@ -44,7 +44,8 @@ def create(system, messages, tools=None, tool_choice=None, max_tokens=1500, mode
             last = f"{response.status_code}: {response.text[:300]}"
             if response.status_code not in RETRY_STATUS:
                 break
-        _sleep(min(2 ** attempt, 20))
+        if attempt < 4:
+            _sleep(min(2 ** attempt, 20))
     raise LLMError(f"model call failed: {last}")
 
 

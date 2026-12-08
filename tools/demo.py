@@ -21,7 +21,7 @@ def parse_args(argv=None):
     parser = argparse.ArgumentParser(description="Run the shopping agent against FreshCart; you play the user.")
     parser.add_argument("--chaos", choices=CHAOS_CHOICES, help="make the shop misbehave in one way")
     parser.add_argument("--message", help="what the user says (default: asked in the terminal)")
-    parser.add_argument("--headless", action="store_true", help="run Chromium without a window")
+    parser.add_argument("--headless", action="store_true", help="run Chromium without a window (the demo shows it by default)")
     parser.add_argument("--port", type=int, default=DEFAULT_PORT, help=f"shop port (default {DEFAULT_PORT})")
     return parser.parse_args(argv)
 
@@ -66,8 +66,7 @@ def format_orders(orders):
 def main(argv=None, run=None, make_chat=None, read_message=input):
     """`run`, `make_chat` and `read_message` can be replaced in tests."""
     args = parse_args(argv)
-    if args.headless:
-        os.environ["OZYN_HEADLESS"] = "1"
+    os.environ["OZYN_HEADLESS"] = "1" if args.headless else "0"  # a demo shows its window unless asked not to
     if run is None:
         from agent.main import run
     if make_chat is None:

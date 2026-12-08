@@ -1,5 +1,6 @@
 """Your agent starts here. Keep `run`'s signature: the eval runner calls it."""
 
+import os
 import sys
 from dataclasses import asdict
 from pathlib import Path
@@ -84,5 +85,6 @@ def _browse(brief, chat, trace=None):
 
 
 if __name__ == "__main__":
+    os.environ.setdefault("OZYN_HEADLESS", "0")  # run by hand: show the window (evals and tests stay headless)
     terminal = TerminalChat()
     run(terminal.ask("Hi! What can I do for you?"), terminal, SHOP_URL)

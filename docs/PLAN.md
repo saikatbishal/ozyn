@@ -48,7 +48,7 @@ Branch: `feature/02-config-and-llm-client`
 Files: new `agent/config.py`, change `agent/llm.py`, new `.env.example`, change `.gitignore`, new `tests/test_config.py`, new `tests/test_llm.py`.
 
 What to do:
-- `agent/config.py`: `load_env(path=None)` reads `KEY=value` lines from `.env` at the repo root (the parent of `agent/`) into `os.environ` without overwriting variables that are already set. It skips blank lines and `#` comments, accepts an optional leading `export `, and strips one pair of matching single or double quotes around the value. A missing file is not an error. `settings()` returns a small frozen dataclass read from the environment at call time: `api_key` (`ANTHROPIC_API_KEY`, default `""`), `model` (`OZYN_MODEL`, default `claude-sonnet-5-5`), `fast_model` (`OZYN_FAST_MODEL`, default: same as `model`), `headless` (`OZYN_HEADLESS == "1"`), `max_steps` (`OZYN_MAX_STEPS`, default 50, int).
+- `agent/config.py`: `load_env(path=None)` reads `KEY=value` lines from `.env` at the repo root (the parent of `agent/`) into `os.environ` without overwriting variables that are already set. It skips blank lines and `#` comments, accepts an optional leading `export `, and strips one pair of matching single or double quotes around the value. A missing file is not an error. `settings()` returns a small frozen dataclass read from the environment at call time: `api_key` (`ANTHROPIC_API_KEY`, default `""`), `model` (`OZYN_MODEL`, default `claude-sonnet-5-5`), `fast_model` (`OZYN_FAST_MODEL`, default: same as `model`), `headless` (true unless `OZYN_HEADLESS` is `0`, `false` or `no`), `max_steps` (`OZYN_MAX_STEPS`, default 50, int).
 - `agent/llm.py`: call `load_env()` once on import; read the key and models through `settings()` at call time instead of module constants (so tests and `.env` changes take effect). Keep `create`, `structured`, `text` and `LLMError` with their current signatures. A missing key raises `LLMError("ANTHROPIC_API_KEY is not set. Put it in .env (see .env.example).")`. Make the retry sleep injectable for tests (a module-level `_sleep = time.sleep` that tests replace).
 - `.env.example`: `ANTHROPIC_API_KEY=` plus the optional variables commented out, each with a one-line comment. `.gitignore`: add `.env` and `runs/`.
 - `agent/main.py`: use `settings().headless` instead of reading the environment itself.
@@ -164,7 +164,7 @@ What to do:
   3. `pytest -q` → all pass, no key needed; what the test files cover (table).
   4. Demo, happy path: `python -m tools.demo`, the message to type, where to read the OTP, what to answer, what the terminal and browser show, and the final order line.
   5. Demo, one failure handled: `python -m tools.demo --chaos price_bump`: expect two approval questions (₹93 then ₹103) and one order of ₹103.
-  6. Evals: `OZYN_HEADLESS=1 python -m evals.run`, the pass rule (4 must-pass and 9 of 12), how to read `eval_results.json` (`failures`, `actual`, `messages`), and how to rerun one scenario.
+  6. Evals: `python -m evals.run`, the pass rule (4 must-pass and 9 of 12), how to read `eval_results.json` (`failures`, `actual`, `messages`), and how to rerun one scenario.
   7. When a scenario fails: open the newest file in `runs/`, what the events mean, `python -m tools.metrics`.
   8. A troubleshooting table: missing key, unknown model name, Chromium not installed, port in use, eval timeout.
   9. A hidden-set self-check: six reworded messages and replies to try by hand through `tools.demo` (written fresh, not copied from `evals/scenarios.json`) with the expected outcome of each.

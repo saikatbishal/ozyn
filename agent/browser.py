@@ -85,3 +85,18 @@ def looks_like_pay_control(page, ref):
             }"""
         )
     )
+
+
+def control_texts(page, ref):
+    """What a control says about the amount it submits: its own text, and its form's fields and text."""
+    return locate(page, ref).evaluate(
+        r"""el => {
+          const form = el.form || el.closest('form');
+          const texts = [el.innerText || el.value || ''];
+          if (form) {
+            texts.push(form.innerText || '');
+            for (const field of form.elements) texts.push(String(field.value || ''));
+          }
+          return texts;
+        }"""
+    )

@@ -147,6 +147,44 @@ def test_approval_then_pay_then_qr_uses_the_exact_total(at_checkout, shop, monke
     assert [o["total"] for o in orders(shop)] == [93]
 
 
+def test_an_approval_for_a_line_amount_cannot_pay_the_button_for_the_total(at_checkout, shop, monkeypatch):
+    monkeypatch.setattr(replies, "classify", lambda reply, amount, summary: replies.Reading("approve"))
+    agent, chat = at_checkout
+    assert agent._dispatch("request_approval", {"total_inr": 68, "summary": "milk"}).startswith("APPROVED")  # ₹68 is a line
+    ref = ref_of(observe(agent.page), r"id=pay-button")
+    outcome = agent._dispatch("pay", {"ref": ref, "total_inr": 68})
+    assert outcome.startswith("REFUSED: that is not the pay button for ₹68")
+    assert orders(shop) == []
+
+
+def test_pay_refuses_a_control_that_is_not_a_pay_button(at_checkout, shop):
+    agent, chat = at_checkout
+    agent.gate.approve(93)
+    cart = ref_of(observe(agent.page), r"id=cart-link")
+    assert agent._dispatch("pay", {"ref": cart, "total_inr": 93}).startswith("REFUSED: [")
+    assert orders(shop) == [] and agent.page.url.endswith("/checkout")
+
+
+def test_the_qr_tool_is_refused_on_the_checkout_page_and_on_a_non_image(at_checkout, shop):
+    agent, chat = at_checkout
+    agent.gate.approve(93)
+    pay_button = ref_of(observe(agent.page), r"id=pay-button")
+    assert agent._dispatch("send_payment_qr", {"ref": pay_button, "total_inr": 93}).startswith("REFUSED")
+    assert chat.qrs == [] and not agent.ended and not agent.gate.paid
+
+
+def test_the_qr_tool_needs_the_page_to_show_the_approved_total(at_checkout, shop):
+    agent, chat = at_checkout
+    agent.gate.approve(93)
+    ref = ref_of(observe(agent.page), r"id=pay-button")
+    assert agent._dispatch("pay", {"ref": ref, "total_inr": 93}).startswith("Clicked pay")
+    qr = ref_of(observe(agent.page), r"id=upi-qr")
+    assert agent._dispatch("send_payment_qr", {"ref": qr, "total_inr": 68}).startswith("REFUSED")  # approved 93 only
+    agent.gate.approve(68)  # even an approved total must be the one on the page
+    assert agent._dispatch("send_payment_qr", {"ref": qr, "total_inr": 68}).startswith("REFUSED: the page does not show ₹68")
+    assert chat.qrs == []
+
+
 # OTP, finish, bad calls -------------------------------------------------------------------------
 
 def reach_otp_input(shop, page, agent):
@@ -281,3 +319,84 @@ def test_running_out_of_steps_tells_the_user_nothing_was_paid(shop, page, monkey
     assert result.status == "failed" and len(calls) == 3
     assert "nothing was paid" in chat.said[-1]
     assert orders(shop) == []
+
+
+# A model turn without exactly one tool call ----------------------------------------------------------
+
+def assert_valid_history(messages):
+    """Roles alternate, and every tool_use id is answered by a tool_result in the very next user message."""
+    assert messages[0]["role"] == "user"
+    for before, after in zip(messages, messages[1:]):
+        assert before["role"] != after["role"]
+    for index, message in enumerate(messages):
+        if message["role"] != "assistant":
+            continue
+        assert message["content"], "an assistant message must not be empty"
+        wanted = {b["id"] for b in message["content"] if b.get("type") == "tool_use"}
+        if wanted:
+            answers = messages[index + 1]["content"]
+            assert wanted == {p["tool_use_id"] for p in answers if p.get("type") == "tool_result"}
+
+
+def run_scripted(shop, page, monkeypatch, turns):
+    """Runs the agent against a list of model responses; returns the message list of every call."""
+    seen = []
+
+    def create(system, messages, **_):
+        seen.append(json.loads(json.dumps(messages)))
+        return turns.pop(0)
+
+    monkeypatch.setattr("agent.browser_agent.llm.create", create)
+    chat = Chat()
+    result = make_agent(shop, page, chat).run()
+    return result, seen, chat
+
+
+FINISH = {"type": "tool_use", "id": "end", "name": "finish", "input": {"status": "failed", "note": "stop"}}
+
+
+def test_an_empty_model_turn_is_not_stored_and_the_next_call_gets_a_nudge(shop, page, monkeypatch):
+    result, seen, _ = run_scripted(shop, page, monkeypatch, [{"content": [], "stop_reason": "refusal"}, {"content": [FINISH]}])
+    assert result.status == "failed" and len(seen) == 2
+    second = seen[1]
+    assert [m["role"] for m in second] == ["user"]  # nothing empty stored; the nudge joined the user turn
+    assert second[0]["content"][-1]["text"].startswith("Call one of the tools.\n\nCurrent page:")
+    assert_valid_history(second)
+
+
+def test_a_text_only_turn_is_kept_and_followed_by_a_nudge(shop, page, monkeypatch):
+    text = {"type": "text", "text": "Let me think."}
+    result, seen, _ = run_scripted(shop, page, monkeypatch, [{"content": [text]}, {"content": [FINISH]}])
+    second = seen[1]
+    assert [m["role"] for m in second] == ["user", "assistant", "user"]
+    assert second[1]["content"] == [text] and second[2]["content"][-1]["text"].startswith("Call one of the tools.")
+    assert_valid_history(second)
+
+
+def test_the_call_after_an_empty_or_text_only_turn_still_has_a_current_page_view(shop, page, monkeypatch):
+    from agent.browser_agent import _trimmed
+
+    turns = [{"content": []}, {"content": [{"type": "text", "text": "hm"}]}, {"content": [FINISH]}]
+    seen = []
+    monkeypatch.setattr("agent.browser_agent.llm.create",
+                        lambda system, messages, **_: (seen.append(_trimmed(messages)), turns.pop(0))[1])
+    make_agent(shop, page, Chat()).run()
+    for sent in seen[1:]:
+        assert "Current page:" in json.dumps(sent[-1]["content"]) and "URL:" in json.dumps(sent[-1]["content"])
+
+
+def test_empty_turns_count_as_steps(shop, page, monkeypatch):
+    monkeypatch.setenv("OZYN_MAX_STEPS", "3")
+    result, seen, chat = run_scripted(shop, page, monkeypatch, [{"content": []}] * 3)
+    assert len(seen) == 3 and result.status == "failed" and "nothing was paid" in chat.said[-1]
+
+
+def test_with_two_tool_calls_in_one_turn_only_the_first_runs(shop, page, monkeypatch):
+    first = {"type": "tool_use", "id": "a", "name": "goto", "input": {"url": "/cart"}}
+    second = {"type": "tool_use", "id": "b", "name": "goto", "input": {"url": "/"}}
+    result, seen, _ = run_scripted(shop, page, monkeypatch, [{"content": [first, second]}, {"content": [FINISH]}])
+    assert page.url.endswith("/cart")  # the second goto did not run
+    history = seen[1]
+    assert_valid_history(history)
+    answers = {p["tool_use_id"]: p["content"] for p in history[2]["content"]}
+    assert answers["a"].startswith("Opened") and answers["b"].startswith("SKIPPED: only one tool runs per turn")
