@@ -172,12 +172,44 @@ What to do:
 
 Done when: the full suite passes; `python -m tools.doctor --offline` exits 0 in this workspace when run with `PLAYWRIGHT_BROWSERS_PATH=/opt/pw-browsers` and a dummy `ANTHROPIC_API_KEY`.
 
+### Task 10: Crash recovery across runs
+
+Branch: `feature/10-crash-recovery`
+
+Files: new `agent/journal.py`, `agent/config.py`, `agent/gate.py`, `agent/contract.py`, `agent/browser_agent.py`, `agent/main.py`, new `tests/test_journal.py`, new `tests/test_recovery.py`, `tests/scripted_shopper.py`, `docs/VERIFY.md`, `README.md`, `.env.example`.
+
+The problem: a run can crash or be killed after the user said yes. The retry is a new call to `run(message, chat, shop_url)` in a new process with a fresh browser context: no cart, no sign-in, no memory. Without a record, the retry could place a second order, or the first order could sit unpaid for ever.
+
+The rule this task implements: a retry never places a second order for the same request, and it never pays on an approval given in an earlier run.
+
+What to do:
+- `agent/journal.py`: a small durable record of where a purchase run got to. `Journal.open(directory, phone, store_url, message, now)` computes a key: SHA-256 over the phone, the store's origin and the message with case folded and whitespace collapsed (an idempotency key, not a rule about what the user wants), and uses one JSON-lines file per key under `<runs_dir>/journal/`. Each line is flushed and fsynced. Events: `started` (task_id), `approved` (total), `pay_clicked` (total), `order_page` (url, total), `qr_sent` (total), `closed` (status). `Journal.unfinished(...)` returns the state of the newest attempt for that key if it has no `closed` event and its last event is younger than `settings().resume_minutes` (env `OZYN_RESUME_MINUTES`, default 15; 0 turns recovery off): a dataclass `Unfinished(approved_total, pay_clicked, order_url, qr_sent)`; otherwise `None`. A new `started` event begins a new attempt in the same file. Any `OSError` or bad line is swallowed: the journal must never break a run, and a journal that cannot be read means no recovery. OTP codes and user replies are never written.
+- `agent/browser_agent.py` writes the events: `approved` when the desk returns approved; `pay_clicked` just before the click in `pay`; `order_page` right after the click when the URL changed and the new page passes the same check `send_payment_qr` uses (an svg/img/canvas and the approved total shown); `qr_sent` after `chat.send_payment_qr` returns. `agent/main.py` writes `started` after planning (purchases that may pay only) and `closed` with the final status in a `finally`, whatever happened, including an exception. A killed process writes no `closed`: that is the crash signal.
+- Recovery in `agent/main.py`, before browsing, when `unfinished` is not `None` and the new brief may pay:
+  1. `order_url` known: the order already exists. `TaskBrief` gets an optional `resume` field (`{"order_url", "total_inr", "qr_sent"}`, default `None`). The agent opens that URL first instead of the store's home page. `PaymentGate` gets `allow_qr_only(total)`: it lets `send_payment_qr` through for that total and nothing else; `check_pay` for a pay click stays closed. The system prompt gets a short "Resuming" paragraph: if the page shows the payment QR for that total, and the page does not say it is already paid, send the QR and finish; if it says paid, tell the user the order is already placed and paid and finish with "answered"; do not search, add to cart or pay. If the page does not show that order (not found), tell the user and start the purchase from the beginning in the normal way: `BrowserAgent` then clears the resume state (`gate.clear_qr_only()`), so a normal approval is needed. The user is told once, through `chat.say`, before anything else: "My last attempt stopped after your order was placed. I'm picking it up from there."
+  2. `pay_clicked` but no `order_url`: unknown whether an order exists. Say: "My last attempt stopped right at the payment step, so I can't tell if that order went through. I'll start again and ask before paying." Then the normal flow, with a normal approval request.
+  3. `approved_total` only: say "My last attempt stopped before paying, so nothing was charged. I'll start again." Then the normal flow, with a normal approval request (an approval from an earlier run is never reused).
+  4. Nothing approved yet: no message, normal flow.
+- A completed run always closes its attempt, so a later identical request starts clean. Lookups never touch the journal.
+- `tests/test_journal.py`: key is stable under case and spacing and differs by phone, store and message; events round-trip; `unfinished` is `None` after `closed`, after the time limit (injected clock), with recovery off, with a missing or corrupt file, and for a different key; a second `started` hides the first attempt's events; unwritable directory does not raise.
+- `tests/test_recovery.py` (real Chromium, scripted shopper, the autouse temp `OZYN_RUNS_DIR`): simulate the crash by raising `KeyboardInterrupt` (a BaseException, so `closed` must still be written by the `finally`: use instead a fake that kills the run without the `finally` running, for example by writing the journal lines of a dead attempt directly) and then call `agent.main.run` again with the same message:
+  - dead after `order_page`: second run sends the QR for the same order, the shop holds exactly one order and it ends paid, no approval request in the second run, no OTP request in the second run;
+  - dead after `qr_sent` with the order already paid: second run tells the user it is already paid, sends no QR, one order;
+  - dead after `order_page` but the shop was reset (order gone): second run says so, runs the normal flow with one approval request, one order;
+  - dead after `approved` only: second run says nothing was charged, asks approval again, one order;
+  - dead after `pay_clicked` only: the "can't tell" message, approval asked again;
+  - a normal completed run followed by the same message: no recovery message, a second normal order (two orders), one approval request per run;
+  - with `allow_qr_only`, a `pay` dispatch is refused.
+- Docs: a short "Crash after the yes" section in `docs/VERIFY.md` (how to try it by hand: start the demo, approve, press Ctrl-C... note that Ctrl-C closes the attempt cleanly, so to try recovery kill the process with `kill -9` from another terminal, then run the same message again) and one row in the README file table. `.env.example` gets `OZYN_RESUME_MINUTES`.
+
+Done when: the full suite passes three times in a row; `os.environ` still appears under `agent/` only in `agent/config.py`; no eval text in `agent/`.
+
 ## After the code (not automated)
 
 9. Run `python -m tools.doctor`, then the evals, with a real key. Fix prompt problems the failing scenarios show. Commit `eval_results.json`.
 10. Hidden-set practice: the reworded cases in `docs/VERIFY.md`, each three times.
 11. Design note (2 to 4 pages): schema, state diagram, answers to questions 1 to 5.
-12. List of what was skipped and why (crash recovery after the yes across runs is one).
+12. List of what was skipped and why.
 13. AI usage report.
 14. Screen recording under 5 minutes: happy path, then `--chaos price_bump`.
 15. Send everything in one email before the deadline.
