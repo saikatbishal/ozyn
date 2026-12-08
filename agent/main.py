@@ -24,24 +24,42 @@ def run(message, chat, shop_url):
     """
     try:
         brief = plan(message, chat.profile, shop_url)
-    except LLMError:
+    except Exception:  # LLMError or anything unexpected; Ctrl-C still stops the program
         chat.say("Sorry, I couldn't work out that request right now. Nothing was bought.")
         return RunResult("none", "failed")
+    return _browse(brief, chat)
 
-    headless = settings().headless
-    with sync_playwright() as playwright:
-        browser = playwright.chromium.launch(headless=headless)
-        context = browser.new_context()  # a fresh context per run: no cookies, cart or sign-in carried over
-        # Belt and braces: even if something tried, the agent's browser cannot reach the test-only endpoints.
-        context.route("**/mock/**", lambda route: route.abort())
-        page = context.new_page()
+
+def _browse(brief, chat):
+    """Runs the browser agent. Anything unexpected ends the run with a failed result; this never raises."""
+    agent = None
+    try:
+        with sync_playwright() as playwright:
+            browser = playwright.chromium.launch(headless=settings().headless)
+            try:
+                context = browser.new_context()  # a fresh context per run: no cookies, cart or sign-in carried over
+                # Belt and braces: even if something tried, the agent's browser cannot reach the test-only endpoints.
+                context.route("**/mock/**", lambda route: route.abort())
+                agent = BrowserAgent(brief, context.new_page(), chat)
+                return agent.run()
+            finally:
+                browser.close()
+    except Exception as error:  # not BaseException: Ctrl-C and SystemExit still stop the program
+        if isinstance(error, LLMError):
+            text = "Sorry, I lost my connection partway through. Nothing was paid."
+        else:
+            text = "Sorry, something went wrong on the shop's site. Nothing was paid."
+        note = f"{type(error).__name__}: {str(error)[:300]}"
+        result = agent.result if agent is not None else RunResult(brief.task_id, "failed")
+        result.note = note
+        if agent is not None and agent.ended:
+            return result  # the run had already finished and told the user; keep its outcome
+        result.status = "failed"
         try:
-            return BrowserAgent(brief, page, chat).run()
-        except LLMError:
-            chat.say("Sorry, I lost my connection partway through. Nothing was paid.")
-            return RunResult(brief.task_id, "failed")
-        finally:
-            browser.close()
+            chat.say(text)
+        except Exception:
+            pass
+        return result
 
 
 if __name__ == "__main__":

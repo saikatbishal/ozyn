@@ -12,10 +12,10 @@ from urllib.parse import urljoin, urlparse
 from agent import llm
 from agent.approval import APPROVED, NO_ANSWER, OVER_LIMIT, ApprovalDesk
 from agent.browser import locate, looks_like_pay_control, observe
+from agent.config import settings
 from agent.contract import RunResult
 from agent.gate import GateClosed, PaymentGate
 
-MAX_STEPS = 50
 OMITTED = "(older page view omitted)"
 
 
@@ -78,6 +78,10 @@ Lookups (payment_mode "never"): find what was asked, then tell_user the answer w
 anything that affects them (such as a delivery fee), then finish with "answered". Do not sign in or add to the
 cart unless the information is only shown there. You have no way to pay, and must not try.
 
+Purchases the user does not want paid yet (intent "purchase", payment_mode "never"): put the items in the cart, go as
+far as the payment summary if no sign-in is needed (do not sign in just for this), tell_user the exact total with
+delivery, and finish with "answered". You have no way to pay, and must never pay.
+
 Purchases (payment_mode "after_approval"):
 1. Find each item in the brief. If an item is not sold, do not substitute: tell_user and finish "not_found".
 2. Put exactly the brief's items and quantities in the cart. Check the cart and fix it if needed.
@@ -106,6 +110,7 @@ class BrowserAgent:
         self.desk = ApprovalDesk(chat, self.gate, brief.max_total_inr)
         self.result = RunResult(brief.task_id, "failed")
         self.told_user = False
+        self.ended = False
         parts = urlparse(brief.store_url)
         self.origin = f"{parts.scheme}://{parts.netloc}"
 
@@ -120,7 +125,7 @@ class BrowserAgent:
             self.page.goto(self.brief.store_url)
             brief = json.dumps(self.brief.to_dict(), ensure_ascii=False)
             messages = [{"role": "user", "content": f"Task brief:\n{brief}\n\nCurrent page:\n{self._view()}"}]
-            for _ in range(MAX_STEPS):
+            for _ in range(settings().max_steps):
                 response = llm.create(
                     SYSTEM, _trimmed(messages), tools=self.tools,
                     tool_choice={"type": "any", "disable_parallel_tool_use": True}, max_tokens=1000,
@@ -135,7 +140,7 @@ class BrowserAgent:
                     results.append({"type": "tool_result", "tool_use_id": block["id"],
                                     "content": f"{outcome}\n\nCurrent page:\n{self._view()}"})
                 messages.append({"role": "user", "content": results or "Call one of the tools."})
-            self._end("failed", "I couldn't finish this on the shop's site, so nothing was paid.")
+            self._end("failed", "I ran out of steps before finishing this on the shop's site, so nothing was paid.")
         except RunEnded:
             pass
         return self.result
@@ -163,6 +168,7 @@ class BrowserAgent:
 
     def _end(self, status, message=None):
         self.result.status = status
+        self.ended = True
         if message:
             self.chat.say(message)
         raise RunEnded()

@@ -3,13 +3,12 @@
 If a prompt edit or a refactor brings an old failure back, one of these goes red.
 """
 
+import json
 import re
-import sys
 from pathlib import Path
 
 import pytest
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from agent.approval import APPROVED, ApprovalDesk
 from agent.browser_agent import NAV_TOOLS, PAY_TOOLS, BrowserAgent
 from agent.contract import TaskBrief
@@ -93,9 +92,30 @@ def test_request_approval_describes_itself_as_a_step_not_the_end():
 
 # The agent sees the shop only through the browser.
 
+def agent_sources():
+    return sorted((ROOT / "agent").rglob("*.py"))
+
+
 def test_agent_code_never_touches_the_shop_data_or_mock_endpoints():
-    for path in (ROOT / "agent").glob("*.py"):
+    assert agent_sources()
+    for path in agent_sources():
         source = path.read_text()
         assert "mock_client" not in source, path
         assert "shop.app" not in source and "from shop" not in source, path
         assert not re.search(r"requests\.(get|post)\([^)]*(shop|mock)", source), path
+
+
+def test_no_eval_scenario_text_is_hard_coded_in_the_agent():
+    texts = set()
+    for scenario in json.loads((ROOT / "evals" / "scenarios.json").read_text()):
+        texts.add(scenario["message"])
+        texts.update(scenario.get("approval_replies", []))
+        texts.update(scenario.get("question_replies", []))
+    texts = {t for t in texts if isinstance(t, str) and t.strip()}
+    assert texts
+    for path in agent_sources():
+        source = path.read_text().lower()
+        for text in texts:
+            text = text.lower()
+            quoted = f'"{text}"' in source or f"'{text}'" in source  # a whole string literal, even a short one
+            assert not quoted and (len(text) < 12 or text not in source), f"{path} contains eval text {text!r}"

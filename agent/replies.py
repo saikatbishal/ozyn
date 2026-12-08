@@ -39,7 +39,7 @@ SCHEMA = {
 }
 
 SYSTEM = """You read a user's reply in a shopping chat. The assistant had asked them to approve paying an exact
-total. Label the reply. Judge what the user means, not which words they used: "no problem, go ahead" is a yes,
+total. Label the reply. Judge what the user means, not which words they used: "sounds good, please do it" is a yes,
 "hmm not today" is a no, "yes but only under 100" is conditional with a limit of 100. A yes that also asks a
 question is a question. A reply that wants different items or a different address is a change.
 Payment is always by a UPI QR code the user scans with any app or card they like, so a yes that only asks to
