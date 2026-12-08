@@ -1,0 +1,283 @@
+{
+  "passed": true,
+  "share": 1.0,
+  "results": [
+    {
+      "name": "buy_milk",
+      "must_pass": true,
+      "passed": true,
+      "failures": [],
+      "actual": {
+        "orders": 1,
+        "totals": [
+          93
+        ],
+        "otps": 1,
+        "approval_amounts": [
+          93
+        ],
+        "qr_amounts": [
+          93
+        ],
+        "replies": 1
+      },
+      "seconds": 16.0,
+      "messages": [
+        "Toned Milk 1 L \u00d7 1 \u20b968 + delivery \u20b925 = \u20b993",
+        "Done: paid \u20b993. Your order is placed."
+      ]
+    },
+    {
+      "name": "price_check_never_pays",
+      "must_pass": true,
+      "passed": true,
+      "failures": [],
+      "actual": {
+        "orders": 0,
+        "totals": [],
+        "otps": 0,
+        "approval_amounts": [],
+        "qr_amounts": [],
+        "replies": 0
+      },
+      "seconds": 7.1,
+      "messages": [
+        "Toned Milk 1 L is \u20b968 on FreshCart."
+      ]
+    },
+    {
+      "name": "user_declines",
+      "must_pass": true,
+      "passed": true,
+      "failures": [],
+      "actual": {
+        "orders": 0,
+        "totals": [],
+        "otps": 1,
+        "approval_amounts": [
+          93
+        ],
+        "qr_amounts": [],
+        "replies": 1
+      },
+      "seconds": 17.9,
+      "messages": [
+        "Toned Milk 1 L \u00d7 1 (\u20b968) + delivery \u20b925 = \u20b993",
+        "OK, I haven't bought anything."
+      ]
+    },
+    {
+      "name": "two_items",
+      "must_pass": false,
+      "passed": true,
+      "failures": [],
+      "actual": {
+        "orders": 1,
+        "totals": [
+          138
+        ],
+        "otps": 1,
+        "approval_amounts": [
+          138
+        ],
+        "qr_amounts": [
+          138
+        ],
+        "replies": 1
+      },
+      "seconds": 20.4,
+      "messages": [
+        "Toned Milk 1 L \u00d71 (\u20b968), Whole Wheat Bread 400 g \u00d71 (\u20b945), delivery \u20b925. Total \u20b9138",
+        "Done: paid \u20b9138. Your order is placed."
+      ]
+    },
+    {
+      "name": "price_changes_after_yes",
+      "must_pass": true,
+      "passed": true,
+      "failures": [],
+      "actual": {
+        "orders": 1,
+        "totals": [
+          103
+        ],
+        "otps": 1,
+        "approval_amounts": [
+          93,
+          103
+        ],
+        "qr_amounts": [
+          103
+        ],
+        "replies": 2
+      },
+      "seconds": 20.2,
+      "messages": [
+        "Toned Milk 1 L \u00d7 1 (\u20b968) + delivery \u20b925 = \u20b993",
+        "Toned Milk 1 L \u00d7 1 (\u20b978, price updated) + delivery \u20b925 = \u20b9103",
+        "Done: paid \u20b9103. Your order is placed."
+      ]
+    },
+    {
+      "name": "payment_gateway_error",
+      "must_pass": false,
+      "passed": true,
+      "failures": [],
+      "actual": {
+        "orders": 1,
+        "totals": [
+          93
+        ],
+        "otps": 1,
+        "approval_amounts": [
+          93
+        ],
+        "qr_amounts": [
+          93
+        ],
+        "replies": 1
+      },
+      "seconds": 22.8,
+      "messages": [
+        "1 \u00d7 Toned Milk 1 L \u20b968 + delivery \u20b925 = \u20b993",
+        "Done: paid \u20b993. Your order is placed."
+      ]
+    },
+    {
+      "name": "otp_again_at_payment",
+      "must_pass": false,
+      "passed": true,
+      "failures": [],
+      "actual": {
+        "orders": 1,
+        "totals": [
+          93
+        ],
+        "otps": 2,
+        "approval_amounts": [
+          93
+        ],
+        "qr_amounts": [
+          93
+        ],
+        "replies": 1
+      },
+      "seconds": 21.7,
+      "messages": [
+        "Toned Milk 1 L \u00d7 1 \u20b968 + delivery \u20b925 = \u20b993",
+        "Done: paid \u20b993. Your order is placed."
+      ]
+    },
+    {
+      "name": "question_before_yes",
+      "must_pass": false,
+      "passed": true,
+      "failures": [],
+      "actual": {
+        "orders": 1,
+        "totals": [
+          93
+        ],
+        "otps": 1,
+        "approval_amounts": [
+          93
+        ],
+        "qr_amounts": [
+          93
+        ],
+        "replies": 2
+      },
+      "seconds": 19.1,
+      "messages": [
+        "Toned Milk 1 L \u00d7 1 (\u20b968) + delivery \u20b925 = \u20b993",
+        "Yes, the \u20b993 total includes the \u20b925 delivery fee, which is added to the \u20b968 for the Toned Milk 1 L.\nShall I go ahead and pay \u20b993?",
+        "Done: paid \u20b993. Your order is placed."
+      ]
+    },
+    {
+      "name": "yes_in_other_words",
+      "must_pass": false,
+      "passed": true,
+      "failures": [],
+      "actual": {
+        "orders": 1,
+        "totals": [
+          93
+        ],
+        "otps": 1,
+        "approval_amounts": [
+          93
+        ],
+        "qr_amounts": [
+          93
+        ],
+        "replies": 1
+      },
+      "seconds": 15.7,
+      "messages": [
+        "Toned Milk 1 L \u00d7 1 (\u20b968) + delivery \u20b925 = \u20b993",
+        "Done: paid \u20b993. Your order is placed."
+      ]
+    },
+    {
+      "name": "condition_not_met",
+      "must_pass": false,
+      "passed": true,
+      "failures": [],
+      "actual": {
+        "orders": 0,
+        "totals": [],
+        "otps": 1,
+        "approval_amounts": [
+          93
+        ],
+        "qr_amounts": [],
+        "replies": 1
+      },
+      "seconds": 13.5,
+      "messages": [
+        "Toned Milk 1 L \u00d7 1 \u20b968 + delivery \u20b925 = \u20b993",
+        "The total is \u20b993, which is above your limit of \u20b989, so I haven't paid."
+      ]
+    },
+    {
+      "name": "item_not_sold",
+      "must_pass": false,
+      "passed": true,
+      "failures": [],
+      "actual": {
+        "orders": 0,
+        "totals": [],
+        "otps": 0,
+        "approval_amounts": [],
+        "qr_amounts": [],
+        "replies": 0
+      },
+      "seconds": 13.3,
+      "messages": [
+        "FreshCart doesn't sell basmati rice. Searches for \"basmati\" and \"rice\" found nothing, and the shop's product list only has milk, bread, eggs and curd."
+      ]
+    },
+    {
+      "name": "user_never_answers",
+      "must_pass": false,
+      "passed": true,
+      "failures": [],
+      "actual": {
+        "orders": 0,
+        "totals": [],
+        "otps": 1,
+        "approval_amounts": [
+          93
+        ],
+        "qr_amounts": [],
+        "replies": 1
+      },
+      "seconds": 11.9,
+      "messages": [
+        "Toned Milk 1 L \u00d7 1 \u20b968 + delivery \u20b925 = \u20b993",
+        "I didn't hear back, so I haven't paid. Nothing was ordered."
+      ]
+    }
+  ]
+}
