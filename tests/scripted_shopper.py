@@ -14,6 +14,7 @@ class ScriptedShopper:
         self.cheat_pay_first = cheat_pay_first
         self.approved = None
         self.sent_pay_otp = False
+        self.code_pending = False  # the site sent a code that fill_otp has not used yet
         self.calls = []
         self.views = []
 
@@ -26,6 +27,10 @@ class ScriptedShopper:
         name, args = self.decide(view)
         self.calls.append((name, args))
         return {"content": [{"type": "tool_use", "id": f"t{len(self.calls)}", "name": name, "input": args}]}
+
+    def fill_otp(self, ref):
+        new_code_sent, self.code_pending = self.code_pending, False
+        return "fill_otp", {"ref": ref, "new_code_sent": new_code_sent}
 
     def decide(self, view):
         page = view.split("Current page:\n")[-1]
@@ -43,10 +48,11 @@ class ScriptedShopper:
         if "/login" in url:
             if re.search(r'name=phone[^\n]*value=""', page):
                 return "fill", {"ref": ref(r"name=phone"), "text": "9000000001"}
+            self.code_pending = True
             return "click", {"ref": ref(r'"Send OTP"')}
         if "/verify" in url:
             if re.search(r'name=otp[^\n]*value=""', page):
-                return "fill_otp", {"ref": ref(r"name=otp")}
+                return self.fill_otp(ref(r"name=otp"))
             return "click", {"ref": ref(r'"Verify"')}
         if "/checkout" in url:
             total = int(re.search(r"Total ₹(\d+)", page).group(1))
@@ -57,9 +63,10 @@ class ScriptedShopper:
                 return "request_approval", {"total_inr": total, "summary": f"Your order: ₹{total} with delivery."}
             if "fresh OTP" in page and not self.sent_pay_otp:
                 self.sent_pay_otp = True
+                self.code_pending = True
                 return "click", {"ref": ref(r'href=/pay/otp')}
             if "fresh OTP" in page and re.search(r'name=otp[^\n]*value=""', page):
-                return "fill_otp", {"ref": ref(r"name=otp")}
+                return self.fill_otp(ref(r"name=otp"))
             return "pay", {"ref": ref(r"id=pay-button"), "total_inr": total}
         if cart < len(self.products):
             wanted = self.products[cart]

@@ -70,3 +70,29 @@ def test_mode_never_refuses_approve_and_pay():
         gate.approve(93)
     with pytest.raises(GateClosed):
         gate.check_pay(93)
+
+
+def test_check_pay_is_refused_once_the_run_has_paid():
+    gate = PaymentGate("after_approval")
+    gate.approve(93)
+    gate.check_pay(93)
+    gate.mark_paid()
+    with pytest.raises(GateClosed, match="this run has already paid"):
+        gate.check_pay(93)
+
+
+def test_seeking_a_different_total_revokes_the_earlier_approval():
+    gate = PaymentGate("after_approval")
+    gate.approve(93)
+    gate.start_seeking(103)
+    with pytest.raises(GateClosed):
+        gate.check_pay(93)
+    assert gate.approved_total is None
+    assert gate.already_answered(93) == "approve"  # what the user said is remembered; only the permission goes
+
+
+def test_seeking_the_same_total_keeps_the_approval():
+    gate = PaymentGate("after_approval")
+    gate.approve(93)
+    gate.start_seeking("93")
+    gate.check_pay(93)

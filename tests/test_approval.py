@@ -177,6 +177,7 @@ def test_still_unclear_after_max_rounds_is_declined():
     d, gate = desk(chat)
     assert d.seek(93, "Milk") == DECLINED
     assert chat.approval_amounts == [93, 93]
+    assert len(chat.asked) == MAX_ROUNDS - 2  # the last reply is read, and nothing is asked after it
     assert len(d.records) == MAX_ROUNDS and all(r.kind == "unclear" for r in d.records)
     assert "haven't paid" in chat.said[-1]
     assert not paid(gate, 93)
@@ -250,3 +251,53 @@ def test_the_desk_uses_replies_classify_at_call_time(monkeypatch):
     d = ApprovalDesk(chat, PaymentGate("after_approval"))
     monkeypatch.setattr(replies, "classify", lambda reply, amount, summary: YES)
     assert d.seek(93, "Milk") == APPROVED
+
+
+def test_no_question_goes_out_after_the_last_round_whatever_the_reply_kind():
+    for kind in (Reading("question", question="q"), Reading("change", change="oat"), Reading("conditional")):
+        chat = Chat(approvals=["hmm", "hmm"], questions=["hmm", "x"])
+        d, gate = desk(chat, {"x": kind}, answer=lambda *a: "A.")
+        assert d.seek(93, "Milk") == DECLINED
+        assert len(chat.asked) == 2 and chat.questions == []  # the last reply was read, and nothing asked after it
+        assert not paid(gate, 93)
+
+
+def test_a_yes_to_another_total_is_revoked_by_asking_about_a_new_one():
+    for new_reply, table in (("no", {"no": NO}), (None, {}), ("hmm", {})):
+        chat = Chat(approvals=["yes", new_reply, new_reply], questions=[None])
+        d, gate = desk(chat, {"yes": YES, **table})
+        d.seek(93, "Milk")
+        assert paid(gate, 93)
+        d.seek(103, "Milk")
+        assert chat.approval_amounts[:2] == [93, 103]
+        assert not paid(gate, 93) and not paid(gate, 103)
+
+
+def test_asking_about_a_new_total_over_the_limit_also_revokes_the_old_yes():
+    chat = Chat(approvals=["yes"])
+    d, gate = desk(chat, {"yes": YES}, max_total=100)
+    d.seek(93, "Milk")
+    assert d.seek(103, "Milk") == OVER_LIMIT
+    assert not paid(gate, 93)
+
+
+def test_going_back_to_an_approved_total_restores_its_approval():
+    chat = Chat(approvals=["yes", "no"])
+    d, gate = desk(chat, {"yes": YES, "no": NO})
+    d.seek(93, "Milk")
+    d.seek(103, "Milk")
+    assert not paid(gate, 93)
+    assert d.seek(93, "Milk") == APPROVED
+    assert chat.approval_amounts == [93, 103] and paid(gate, 93)
+
+
+def test_a_failing_answer_model_gives_a_fixed_sentence_and_carries_on_asking():
+    def broken(question, page, amount):
+        raise llm.LLMError("down")
+
+    chat = Chat(approvals=["d?"], questions=["yes"])
+    d, gate = desk(chat, {"d?": Reading("question", question="delivery?"), "yes": YES}, answer=broken)
+    assert d.seek(93, "Milk") == APPROVED
+    assert "₹93" in chat.asked[0] and "can't look that up" in chat.asked[0]
+    assert "Shall I go ahead and pay ₹93?" in chat.asked[0]
+    assert paid(gate, 93)

@@ -7,6 +7,7 @@ Approval is a tool that returns inside this run, so a yes is followed by paying 
 
 import json
 import re
+import time
 from urllib.parse import urljoin, urlparse
 
 from agent import llm
@@ -17,6 +18,11 @@ from agent.contract import RunResult
 from agent.gate import GateClosed, PaymentGate
 
 OMITTED = "(older page view omitted)"
+STUCK_NOTE = "STUCK: that did not change anything; try something else."
+STUCK_AFTER = 3  # the same call this many times in a row on an unchanged page gets the STUCK note
+STUCK_END = 6  # and this many ends the run
+MAX_OTP_REQUESTS = 4  # asks of the user per run
+CODE_REUSE_SECONDS = 90  # a code this young is typed again without asking
 
 
 def _tool(name, description, properties, required=None):
@@ -36,9 +42,11 @@ NAV_TOOLS = [
     _tool("fill", "Type text into an input, replacing what is there.", {"ref": REF, "text": {"type": "string"}}),
     _tool(
         "fill_otp",
-        "Ask the user for the one-time code the site has just sent to their phone and type it into this input. "
-        "Use it only after the site says it sent a code.",
-        {"ref": REF},
+        "Type the one-time code the site sent to the user's phone into this input. Use it only after the site says "
+        "it sent a code. The user gives one code per code the site sends; if you only retry with the same code, "
+        "say new_code_sent is false and the code you already have is typed again.",
+        {"ref": REF, "new_code_sent": {"type": "boolean",
+                                       "description": "true if the site sent a new code since you last used fill_otp"}},
     ),
     _tool("tell_user", "Send the user a chat message that needs no answer, e.g. the answer to a lookup.", {"text": {"type": "string"}}),
     _tool(
@@ -73,6 +81,9 @@ Always:
 - Stay on the shop's site. If the site asks for a phone number, use the one in the brief. After it says it sent a
   code, use fill_otp on the code input.
 - If the site signs you out, sign in again; your cart is kept.
+- Each code the site sends is one request to the user. Have the site send a code only when you need one. Then
+  fill_otp with new_code_sent true. After a payment error, enter the same code again with new_code_sent false, and
+  do not send another. Send another code only if the site says the code is wrong or expired.
 
 Lookups (payment_mode "never"): find what was asked, then tell_user the answer with exact prices in rupees and
 anything that affects them (such as a delivery fee), then finish with "answered". Do not sign in or add to the
@@ -89,7 +100,7 @@ Purchases (payment_mode "after_approval"):
 4. Call request_approval with that exact total and a one-line summary. Its answer comes back to you here.
    Approval is a step in the middle of the job, not the end of it.
 5. When it says approved, pay in this same run with the pay tool. If the payment page asks for a fresh code,
-   use the site's link to send it, then fill_otp, then pay.
+   use the site's link to send one (once), then fill_otp with new_code_sent true, then pay.
 6. If paying fails (an error page), go back to the payment page and pay again. If the total is unchanged the
    approval still holds and you must not ask again. If the total changed, read the new total and call
    request_approval with it.
@@ -102,8 +113,9 @@ class RunEnded(Exception):
 
 
 class BrowserAgent:
-    def __init__(self, brief, page, chat):
+    def __init__(self, brief, page, chat, now=time.monotonic):
         self.brief = brief
+        self.now = now  # seconds; a test can replace it
         self.page = page
         self.chat = chat
         self.gate = PaymentGate(brief.payment_mode)
@@ -111,6 +123,11 @@ class BrowserAgent:
         self.result = RunResult(brief.task_id, "failed")
         self.told_user = False
         self.ended = False
+        self._code = None  # the last code the user gave, and when we got it
+        self._code_at = None
+        self._otp_requests = 0
+        self._last_call = None  # (tool, arguments, page url and text) of the previous step
+        self._repeats = 0
         parts = urlparse(brief.store_url)
         self.origin = f"{parts.scheme}://{parts.netloc}"
 
@@ -136,9 +153,12 @@ class BrowserAgent:
                 for block in content:
                     if block.get("type") != "tool_use":
                         continue
-                    outcome = self._dispatch(block["name"], block.get("input") or {})
+                    args = block.get("input") or {}
+                    outcome = self._dispatch(block["name"], args)
+                    view, page_key = self._look()
+                    outcome = self._check_stuck(block["name"], args, page_key, outcome)
                     results.append({"type": "tool_result", "tool_use_id": block["id"],
-                                    "content": f"{outcome}\n\nCurrent page:\n{self._view()}"})
+                                    "content": f"{outcome}\n\nCurrent page:\n{view}"})
                 messages.append({"role": "user", "content": results or "Call one of the tools."})
             self._end("failed", "I ran out of steps before finishing this on the shop's site, so nothing was paid.")
         except RunEnded:
@@ -146,10 +166,28 @@ class BrowserAgent:
         return self.result
 
     def _view(self):
+        return self._look()[0]
+
+    def _look(self):
+        """The page as the model sees it, and its url and text (to tell whether a step changed anything)."""
         try:
-            return observe(self.page).render()
+            view = observe(self.page)
+            return view.render(), (view.url, view.text)
         except Exception as error:  # a page mid-navigation, a crashed tab
-            return f"(could not read the page: {error})"
+            text = f"(could not read the page: {error})"
+            return text, (None, text)
+
+    def _check_stuck(self, name, args, page_key, outcome):
+        """The same call again and again on a page that does not change: warn, then give up."""
+        call = (name, json.dumps(args, sort_keys=True, default=str), page_key)
+        self._repeats = self._repeats + 1 if call == self._last_call else 1
+        self._last_call = call
+        if self._repeats >= STUCK_END:
+            self._end("failed", "I got stuck repeating the same step on the shop's site, so I stopped. "
+                                "Nothing was paid.")
+        if self._repeats >= STUCK_AFTER:
+            return f"{STUCK_NOTE} {outcome}"
+        return outcome
 
     def _dispatch(self, name, args):
         handler = getattr(self, f"_tool_{name}", None)
@@ -196,12 +234,21 @@ class BrowserAgent:
         locate(self.page, ref).fill(str(text))
         return f"Typed into [{ref}]"
 
-    def _tool_fill_otp(self, ref):
-        code = self.chat.request_otp(self.brief.user_phone)
-        self.result.otps_used += 1
-        if not code:
-            self._end("no_answer", "I didn't get the code, so I stopped there. Nothing was paid.")
-        locate(self.page, ref).fill(str(code).strip())
+    def _tool_fill_otp(self, ref, new_code_sent=True):
+        reuse = new_code_sent is False and self._code and self.now() - self._code_at < CODE_REUSE_SECONDS
+        if reuse:
+            code = self._code  # the same code again (e.g. after a payment error): nothing new to ask the user
+        else:
+            if self._otp_requests >= MAX_OTP_REQUESTS:
+                self._end("failed", "The shop kept asking for new codes, so I stopped. Nothing was paid.")
+            self._otp_requests += 1
+            code = self.chat.request_otp(self.brief.user_phone)
+            self.result.otps_used += 1
+            if not code:
+                self._end("no_answer", "I didn't get the code, so I stopped there. Nothing was paid.")
+            code = str(code).strip()
+            self._code, self._code_at = code, self.now()
+        locate(self.page, ref).fill(code)
         return f"Typed the user's code into [{ref}]. Now submit it."
 
     def _tool_tell_user(self, text):
@@ -247,6 +294,7 @@ class BrowserAgent:
     def _tool_send_payment_qr(self, ref, total_inr):
         self.gate.check_pay(total_inr)
         png = locate(self.page, ref).screenshot()
+        self.gate.mark_paid()  # the order exists once its QR does: this run must never pay again
         self.chat.send_payment_qr(png, int(total_inr))
         self.result.total_inr = int(total_inr)
         self._end("paid", f"Done: paid ₹{total_inr}. Your order is placed.")

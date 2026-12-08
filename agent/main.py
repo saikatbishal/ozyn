@@ -25,7 +25,10 @@ def run(message, chat, shop_url):
     try:
         brief = plan(message, chat.profile, shop_url)
     except Exception:  # LLMError or anything unexpected; Ctrl-C still stops the program
-        chat.say("Sorry, I couldn't work out that request right now. Nothing was bought.")
+        try:
+            chat.say("Sorry, I couldn't work out that request right now. Nothing was bought.")
+        except Exception:
+            pass
         return RunResult("none", "failed")
     return _browse(brief, chat)
 
