@@ -10,7 +10,7 @@ Rules from the starter chat that this enforces:
 - None (no answer in time) is never taken as a yes.
 """
 
-from agent import replies
+from agent import llm, replies
 from agent.contract import ApprovalRecord
 
 APPROVED = "approved"
@@ -26,9 +26,15 @@ class ApprovalDesk:
         self.chat = chat
         self.gate = gate
         self.max_total_inr = max_total_inr
-        self.classify = classify or replies.classify
-        self.answer = answer or replies.answer_question
+        self._classify = classify
+        self._answer = answer
         self.records = []  # every approval request and reply, for the RunResult
+
+    def classify(self, reply, total, summary):
+        return (self._classify or replies.classify)(reply, total, summary)  # looked up at call time
+
+    def answer(self, question, page_text, total):
+        return (self._answer or replies.answer_question)(question, page_text, total)
 
     def seek(self, total, summary, page_text=""):
         total = int(total)
@@ -51,7 +57,13 @@ class ApprovalDesk:
                 self.gate.refuse(total, NO_ANSWER)
                 return NO_ANSWER
 
-            reading = self.classify(reply, total, summary)
+            try:
+                reading = self.classify(reply, total, summary)
+            except llm.LLMError:
+                self.records.append(ApprovalRecord(total, reply, "unclear"))
+                self.gate.refuse(total, "unclear")
+                self.chat.say("I couldn't read your reply, so I haven't paid anything.")
+                return DECLINED
             self.records.append(ApprovalRecord(total, reply, reading.kind))
 
             if reading.kind == "approve":

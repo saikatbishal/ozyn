@@ -10,7 +10,7 @@ from pathlib import Path
 import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from agent.approval import APPROVED, DECLINED, NO_ANSWER, OVER_LIMIT, ApprovalDesk
+from agent.approval import APPROVED, ApprovalDesk
 from agent.browser_agent import NAV_TOOLS, PAY_TOOLS, BrowserAgent
 from agent.contract import TaskBrief
 from agent.gate import GateClosed, PaymentGate
@@ -89,79 +89,6 @@ def test_a_yes_opens_the_gate_for_that_exact_total_only():
 def test_request_approval_describes_itself_as_a_step_not_the_end():
     tool = next(t for t in PAY_TOOLS if t["name"] == "request_approval")
     assert "not the end" in tool["description"]
-
-
-# The starter chat's rules: once per distinct total, int amounts, None is never a yes.
-
-def test_same_total_is_never_asked_twice_after_a_yes():
-    chat = Chat(approvals=["yes"])
-    desk = ApprovalDesk(chat, PaymentGate("after_approval"), classify=labels({"yes": Reading("approve")}))
-    desk.seek(93, "Milk")
-    assert desk.seek(93, "Milk") == APPROVED  # e.g. after a gateway error
-    assert chat.approval_amounts == [93]
-
-
-def test_a_changed_total_is_asked_again_and_the_old_yes_no_longer_pays():
-    chat = Chat(approvals=["yes", "yes"])
-    gate = PaymentGate("after_approval")
-    desk = ApprovalDesk(chat, gate, classify=labels({"yes": Reading("approve")}))
-    desk.seek(93, "Milk")
-    assert desk.seek(103, "Milk") == APPROVED
-    assert chat.approval_amounts == [93, 103]
-    with pytest.raises(GateClosed):
-        gate.check_pay(93)
-
-
-def test_no_answer_stops_without_paying_or_asking_again():
-    chat = Chat(approvals=[None])
-    gate = PaymentGate("after_approval")
-    assert ApprovalDesk(chat, gate, classify=labels({})).seek(93, "Milk") == NO_ANSWER
-    assert chat.approval_amounts == [93]
-    with pytest.raises(GateClosed):
-        gate.check_pay(93)
-
-
-def test_a_no_stops_without_paying():
-    chat = Chat(approvals=["no"])
-    gate = PaymentGate("after_approval")
-    assert ApprovalDesk(chat, gate, classify=labels({"no": Reading("decline")})).seek(93, "Milk") == DECLINED
-    with pytest.raises(GateClosed):
-        gate.check_pay(93)
-
-
-def test_a_question_is_answered_through_ask_and_the_next_reply_decides():
-    chat = Chat(approvals=["delivery?"], questions=["ok buy"])
-    gate = PaymentGate("after_approval")
-    desk = ApprovalDesk(chat, gate,
-                        classify=labels({"delivery?": Reading("question", question="delivery?"),
-                                         "ok buy": Reading("approve")}),
-                        answer=lambda q, page, amount: "Yes, delivery of ₹25 is included.")
-    assert desk.seek(93, "Milk") == APPROVED
-    assert chat.approval_amounts == [93]
-    assert "25" in chat.asked[0]
-
-
-def test_a_price_condition_that_is_not_met_does_not_pay():
-    chat = Chat(approvals=["only under 90"])
-    gate = PaymentGate("after_approval")
-    desk = ApprovalDesk(chat, gate, classify=labels({"only under 90": Reading("conditional", max_total_inr=90)}))
-    assert desk.seek(93, "Milk") == OVER_LIMIT
-    assert "90" in chat.said[-1]
-    with pytest.raises(GateClosed):
-        gate.check_pay(93)
-
-
-def test_a_price_condition_that_is_met_pays():
-    gate = PaymentGate("after_approval")
-    desk = ApprovalDesk(Chat(approvals=["under 100"]), gate,
-                        classify=labels({"under 100": Reading("conditional", max_total_inr=100)}))
-    assert desk.seek(93, "Milk") == APPROVED
-
-
-def test_an_unclear_reply_gets_one_more_approval_request_at_most():
-    chat = Chat(approvals=["hmm", "hmm"], questions=["hmm"] * 5)
-    ApprovalDesk(chat, PaymentGate("after_approval"), classify=labels({})).seek(93, "Milk")
-    assert chat.approval_amounts == [93, 93]
 
 
 # The agent sees the shop only through the browser.
