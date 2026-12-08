@@ -39,6 +39,15 @@ class Settings:
     max_steps: int
     runs_dir: str  # where run traces are written
     trace: bool  # OZYN_TRACE=0 turns tracing off
+    resume_minutes: int  # an unfinished purchase this young is picked up again; 0 turns recovery off
+
+
+def _minutes(value, default=15):
+    """Whole minutes from the environment; anything that is not a number is the default, a negative is 0 (off)."""
+    try:
+        return max(0, int(str(value).strip())) if value is not None and str(value).strip() else default
+    except ValueError:
+        return default
 
 
 def settings():
@@ -51,4 +60,5 @@ def settings():
         max_steps=int(os.environ.get("OZYN_MAX_STEPS") or 50),
         runs_dir=os.environ.get("OZYN_RUNS_DIR") or "runs",
         trace=os.environ.get("OZYN_TRACE") != "0",
+        resume_minutes=_minutes(os.environ.get("OZYN_RESUME_MINUTES")),
     )

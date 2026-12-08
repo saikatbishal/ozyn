@@ -28,6 +28,7 @@ class TaskBrief:
     payment_mode: PaymentMode
     goal: str  # one plain sentence for the browser agent, e.g. "Find the price of 1 L milk"
     max_total_inr: Optional[int] = None  # a ceiling the user gave in their first message, if any
+    resume: Optional[dict] = None  # {"order_url", "total_inr", "qr_sent"}: an earlier run left this order; set by main
 
     def __post_init__(self):
         if self.intent not in get_args(Intent):
@@ -47,7 +48,10 @@ class TaskBrief:
         return self.payment_mode == "after_approval"
 
     def to_dict(self):
-        return asdict(self)
+        data = asdict(self)
+        if data["resume"] is None:
+            del data["resume"]  # a first-time run's brief reads as it always did
+        return data
 
 
 @dataclass

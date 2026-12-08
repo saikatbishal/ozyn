@@ -14,6 +14,7 @@ class PaymentGate:
         self.approved_total = None  # the one total the user said yes to, as an int
         self.answers = {}  # total -> final kind of the user's answer for that total
         self.paid = False  # set once the payment QR went out: this run never pays a second time
+        self.qr_only_total = None  # a resumed run: the order for this total exists; only its QR may go out
 
     @property
     def may_pay(self):
@@ -42,6 +43,25 @@ class PaymentGate:
     def already_answered(self, total):
         """The final answer for this exact total, if the user gave one. We never ask twice for one total."""
         return self.answers.get(int(total))
+
+    def allow_qr_only(self, total):
+        """The user approved this total in an earlier run and its order already exists: send_payment_qr for exactly
+        this total is allowed without a new approval. Nothing else is: check_pay stays closed."""
+        if not self.may_pay:
+            raise GateClosed("this task may never pay")
+        self.qr_only_total = int(total)
+
+    def clear_qr_only(self):
+        self.qr_only_total = None
+
+    def check_qr(self, total):
+        """Whether the payment QR for this total may be sent: after a normal approval, or as the resumed order's."""
+        if self.qr_only_total is None:
+            return self.check_pay(total)
+        if self.paid:
+            raise GateClosed("this run has already paid")
+        if int(total) != self.qr_only_total:
+            raise GateClosed(f"the earlier order is for ₹{self.qr_only_total}, not ₹{total}")
 
     def check_pay(self, total):
         if not self.may_pay:
