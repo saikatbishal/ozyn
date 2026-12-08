@@ -1,6 +1,5 @@
 """Your agent starts here. Keep `run`'s signature: the eval runner calls it."""
 
-import os
 import sys
 from pathlib import Path
 
@@ -8,6 +7,7 @@ from playwright.sync_api import sync_playwright
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from agent.browser_agent import BrowserAgent  # noqa: E402
+from agent.config import settings  # noqa: E402
 from agent.contract import RunResult  # noqa: E402
 from agent.llm import LLMError  # noqa: E402
 from agent.planner import plan  # noqa: E402
@@ -28,7 +28,7 @@ def run(message, chat, shop_url):
         chat.say("Sorry, I couldn't work out that request right now. Nothing was bought.")
         return RunResult("none", "failed")
 
-    headless = os.environ.get("OZYN_HEADLESS", "0") == "1"
+    headless = settings().headless
     with sync_playwright() as playwright:
         browser = playwright.chromium.launch(headless=headless)
         context = browser.new_context()  # a fresh context per run: no cookies, cart or sign-in carried over
