@@ -81,3 +81,23 @@ def test_a_plain_click_on_pay_is_refused_before_approval(shop, page, monkeypatch
     assert [(o["total"], o["status"]) for o in orders] == [(93, "paid")]  # paid only later, after the yes
     assert user.approval_amounts == [93]
     assert any(v.startswith("REFUSED: that is a pay button") for v in shopper.views)
+
+
+def test_thinking_blocks_are_never_sent_back(shop, page, monkeypatch):
+    # Current models bind a thinking block to the exact history before it; the loop trims that history, so a
+    # thinking block sent back is rejected ("bound to a different conversation"). The loop must not keep them.
+    shopper = ScriptedShopper(["milk"])
+    sent_back = []
+
+    def model(system, messages, **kwargs):
+        sent_back.extend(part for message in messages if isinstance(message["content"], list)
+                         for part in message["content"] if part.get("type") in ("thinking", "redacted_thinking"))
+        response = shopper(system, messages, **kwargs)
+        response["content"].insert(0, {"type": "thinking", "thinking": "", "signature": "sig"})
+        return response
+
+    monkeypatch.setattr(browser_agent.llm, "create", model)
+    monkeypatch.setattr(replies, "classify", lambda reply, amount, summary: LABELS.get(reply, replies.Reading("unclear")))
+    brief = TaskBrief("t", "purchase", [{"name": "milk", "qty": 1}], shop, "9000000001", "after_approval", "buy")
+    result = BrowserAgent(brief, page, FakeUser({"approval_replies": ["Yes"]}, shop)).run()
+    assert result.status == "paid" and len(shopper.calls) > 3 and sent_back == []

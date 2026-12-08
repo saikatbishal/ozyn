@@ -51,11 +51,12 @@ def create(system, messages, tools=None, tool_choice=None, max_tokens=1500, mode
 
 def structured(system, prompt, name, description, schema, model=None):
     """Asks the model to fill in `schema` and returns the filled-in object."""
+    # Current models refuse a forced tool_choice ("tool"/"any"), so the prompt names the tool instead.
     response = create(
-        system,
+        f"{system}\n\nAnswer only by calling the {name} tool.",
         [{"role": "user", "content": prompt}],
         tools=[{"name": name, "description": description, "input_schema": schema}],
-        tool_choice={"type": "tool", "name": name},
+        tool_choice={"type": "auto", "disable_parallel_tool_use": True},
         max_tokens=800,
         model=model or settings().fast_model,
     )

@@ -184,9 +184,12 @@ class BrowserAgent:
             for _ in range(settings().max_steps):
                 response = llm.create(
                     self._system(), _trimmed(messages), tools=self.tools,
-                    tool_choice={"type": "any", "disable_parallel_tool_use": True}, max_tokens=1000,
+                    tool_choice={"type": "auto", "disable_parallel_tool_use": True}, max_tokens=1000,
                 )
-                content = response.get("content") or []
+                # Thinking blocks are bound to the exact history before them, and _trimmed rewrites that history,
+                # so they are not kept: sent back, they would be rejected as belonging to another conversation.
+                content = [block for block in response.get("content") or []
+                           if block.get("type") not in ("thinking", "redacted_thinking")]
                 calls = [block for block in content if block.get("type") == "tool_use"]
                 if not calls:  # no action: keep what came back (if anything) and ask for one tool call
                     if content:
@@ -350,11 +353,14 @@ class BrowserAgent:
         self.brief.resume = None
         self._note("started", self.brief.task_id)  # a fresh attempt: the carried-over order is not this purchase's
         self.chat.say(RESTART_TEXT)
-        try:
-            self.page.goto(self.brief.store_url)
-        except Exception:  # right after a failed load the browser may still be showing its error page: once more
-            self._settle()
-            self.page.goto(self.brief.store_url)
+        for attempt in range(3):
+            try:
+                self.page.goto(self.brief.store_url)
+                return
+            except Exception:  # right after a failed load the browser may still be showing its error page, which can
+                if attempt == 2:  # start a navigation of its own that cuts ours short: settle and go again
+                    raise
+                self._settle()
 
     def _tool_restart_purchase(self):
         if not self.brief.resume:

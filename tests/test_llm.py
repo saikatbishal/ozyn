@@ -110,7 +110,9 @@ def test_missing_key_raises_before_http(post, monkeypatch):
 def test_structured_returns_tool_input(post):
     post.script = [FakeResponse(200, {"content": [{"type": "text", "text": "ok"}, {"type": "tool_use", "input": {"a": 1}}]})]
     assert llm.structured("s", "p", "fill", "d", {"type": "object"}) == {"a": 1}
-    assert post.calls[0]["body"]["tool_choice"] == {"type": "tool", "name": "fill"}
+    body = post.calls[0]["body"]
+    assert body["tool_choice"] == {"type": "auto", "disable_parallel_tool_use": True}  # forced choice is a 400 now
+    assert "calling the fill tool" in body["system"]
 
 
 def test_structured_without_tool_use_raises(post):
