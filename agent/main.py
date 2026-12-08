@@ -1,6 +1,7 @@
 """Your agent starts here. Keep `run`'s signature: the eval runner calls it."""
 
 import sys
+from dataclasses import asdict
 from pathlib import Path
 
 from playwright.sync_api import sync_playwright
@@ -11,6 +12,7 @@ from agent.config import settings  # noqa: E402
 from agent.contract import RunResult  # noqa: E402
 from agent.llm import LLMError  # noqa: E402
 from agent.planner import plan  # noqa: E402
+from agent.trace import Trace  # noqa: E402
 from chat import SHOP_URL, TerminalChat  # noqa: E402
 
 
@@ -29,11 +31,27 @@ def run(message, chat, shop_url):
             chat.say("Sorry, I couldn't work out that request right now. Nothing was bought.")
         except Exception:
             pass
-        return RunResult("none", "failed")
-    return _browse(brief, chat)
+        return _traced(Trace.start("none"), RunResult("none", "failed"))
+    trace = Trace.start(brief.task_id)
+    try:
+        trace.brief(brief.to_dict())
+    except Exception:
+        pass
+    return _traced(trace, _browse(brief, chat, trace))
 
 
-def _browse(brief, chat):
+def _traced(trace, result):
+    """Writes the result to the trace; a failed run also says where its trace is. Never raises."""
+    try:
+        if result.status == "failed" and trace.path:
+            result.note = f"{result.note} | trace: {trace.path}" if result.note else f"trace: {trace.path}"
+        trace.result(asdict(result))
+    except Exception:
+        pass
+    return result
+
+
+def _browse(brief, chat, trace=None):
     """Runs the browser agent. Anything unexpected ends the run with a failed result; this never raises."""
     agent = None
     try:
@@ -43,7 +61,7 @@ def _browse(brief, chat):
                 context = browser.new_context()  # a fresh context per run: no cookies, cart or sign-in carried over
                 # Belt and braces: even if something tried, the agent's browser cannot reach the test-only endpoints.
                 context.route("**/mock/**", lambda route: route.abort())
-                agent = BrowserAgent(brief, context.new_page(), chat)
+                agent = BrowserAgent(brief, context.new_page(), chat, trace=trace)
                 return agent.run()
             finally:
                 browser.close()

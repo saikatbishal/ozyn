@@ -37,6 +37,8 @@ class Settings:
     fast_model: str  # planner and reply reading; can be a smaller model
     headless: bool
     max_steps: int
+    runs_dir: str  # where run traces are written
+    trace: bool  # OZYN_TRACE=0 turns tracing off
 
 
 def settings():
@@ -47,4 +49,6 @@ def settings():
         fast_model=os.environ.get("OZYN_FAST_MODEL") or model,
         headless=os.environ.get("OZYN_HEADLESS") == "1",
         max_steps=int(os.environ.get("OZYN_MAX_STEPS") or 50),
+        runs_dir=os.environ.get("OZYN_RUNS_DIR") or "runs",
+        trace=os.environ.get("OZYN_TRACE") != "0",
     )

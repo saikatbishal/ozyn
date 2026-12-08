@@ -66,3 +66,9 @@ def checkout_page(shop, page):
     page.click("text=Verify")
     assert page.url.endswith("/checkout")
     return page
+
+
+@pytest.fixture(autouse=True)
+def _runs_in_tmp(tmp_path, monkeypatch):
+    """No test writes run traces into the repo."""
+    monkeypatch.setenv("OZYN_RUNS_DIR", str(tmp_path / "runs"))
