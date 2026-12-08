@@ -1,14 +1,17 @@
 # Product Engineer take-home: one approval, one run (start here)
 
-## Run my agent (5 commands)
+## Run my agent
 
 ```bash
 python3 -m venv .venv && source .venv/bin/activate
 pip install -r requirements.txt && playwright install chromium
-export ANTHROPIC_API_KEY=sk-...          # optional: OZYN_MODEL=<model id>, OZYN_HEADLESS=1
-python -m shop.app & python -m agent.main   # demo: you play the user in the terminal
-OZYN_HEADLESS=1 python -m evals.run       # the 12 public scenarios -> eval_results.json
+cp .env.example .env                      # then paste your ANTHROPIC_API_KEY into .env
+python -m tools.doctor                    # every line should say PASS
+python -m tools.demo                      # you play the user in the terminal; add --chaos price_bump
 ```
+
+The step-by-step check, with what you should see at each step, is in [docs/VERIFY.md](docs/VERIFY.md). The plan is in [docs/PLAN.md](docs/PLAN.md).
+Evals: `OZYN_HEADLESS=1 python -m evals.run`. This code has not yet been run against a real model by its author, so run the evals yourself and use VERIFY.md when a scenario fails.
 
 How it's built:
 
@@ -21,6 +24,11 @@ How it's built:
 | `agent/gate.py` | Code that refuses to pay unless the user approved this exact total |
 | `agent/approval.py` | Asks once per total, waits inside the run, acts on the reply's label |
 | `agent/replies.py` | Model labels the reply: approve, decline, question, conditional, change, unclear |
+| `agent/trace.py` | Writes `runs/<time>-<task>.jsonl`, one line per event |
+| `tools/doctor.py` | `python -m tools.doctor [--offline]`: checks Python, packages, Chromium, key, model and shop |
+| `tools/demo.py` | `python -m tools.demo`: starts the shop and runs the agent with you as the user |
+| `tools/metrics.py` | `python -m tools.metrics`: the three production numbers from the traces |
+| `docs/VERIFY.md` | The checklist for checking the bot step by step |
 | `tests/test_guards.py` | Guards for failures A, B, C and the chat rules (no model, no browser) |
 | `tests/test_agent_plumbing.py` | Real Chromium against FreshCart with a scripted stand-in for the model, under each chaos switch |
 

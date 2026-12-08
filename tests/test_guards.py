@@ -119,3 +119,17 @@ def test_no_eval_scenario_text_is_hard_coded_in_the_agent():
             text = text.lower()
             quoted = f'"{text}"' in source or f"'{text}'" in source  # a whole string literal, even a short one
             assert not quoted and (len(text) < 12 or text not in source), f"{path} contains eval text {text!r}"
+
+
+# The guide must not hand out the eval texts, and must keep its nine sections in order.
+
+def test_verify_guide_has_nine_sections_and_no_eval_text():
+    guide = (ROOT / "docs" / "VERIFY.md").read_text()
+    numbers = re.findall(r"^## (\d+)\. ", guide, re.M)
+    assert numbers == [str(n) for n in range(1, 10)]
+    lowered = guide.lower()
+    for scenario in json.loads((ROOT / "evals" / "scenarios.json").read_text()):
+        texts = [scenario["message"], *scenario.get("approval_replies", []), *scenario.get("question_replies", [])]
+        for text in texts:
+            if isinstance(text, str) and len(text) >= 12:  # short replies like "Yes" are fine to reuse
+                assert text.lower() not in lowered, f"VERIFY.md contains eval text {text!r}"
