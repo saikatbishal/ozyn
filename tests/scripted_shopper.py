@@ -17,6 +17,8 @@ class ScriptedShopper:
         self.code_pending = False  # the site sent a code that fill_otp has not used yet
         self.told_paid = False
         self.tool_names = set()
+        self.systems = []
+        self.tool_history = []  # the tool names offered at each call
         self.calls = []
         self.views = []
 
@@ -27,6 +29,8 @@ class ScriptedShopper:
         if "APPROVED:" in view:
             self.approved = int(re.search(r"paying ₹(\d+)", view).group(1))
         self.tool_names = {tool["name"] for tool in tools or []}
+        self.tool_history.append(self.tool_names)
+        self.systems.append(system)
         name, args = self.decide(view)
         self.calls.append((name, args))
         return {"content": [{"type": "tool_use", "id": f"t{len(self.calls)}", "name": name, "input": args}]}

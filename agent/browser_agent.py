@@ -130,9 +130,10 @@ Purchases (payment_mode "after_approval"):
    approval still holds and you must not ask again. If the total changed, read the new total and call
    request_approval with it.
 7. When the page shows the payment QR code, call send_payment_qr with that element and the total.
-Never call request_approval before you are on the payment summary with the final total.
+Never call request_approval before you are on the payment summary with the final total."""
 
-Resuming (the brief has a "resume" entry): an earlier attempt already placed the order and stopped. You start on
+
+RESUMING = """Resuming (the brief has a "resume" entry): an earlier attempt already placed the order and stopped. You start on
 that order's page. Do not search, add to the cart, request approval or pay. Read the page:
 - If it shows the payment QR code for resume.total_inr and does not say the order is already paid, call
   send_payment_qr with that element and the total, which ends the task.
@@ -177,12 +178,12 @@ class BrowserAgent:
 
     def run(self):
         try:
-            self.page.goto(self.brief.resume["order_url"] if self.brief.resume else self.brief.store_url)
+            self._open_first_page()
             brief = json.dumps(self.brief.to_dict(), ensure_ascii=False)
             messages = [{"role": "user", "content": f"Task brief:\n{brief}\n\nCurrent page:\n{self._view()}"}]
             for _ in range(settings().max_steps):
                 response = llm.create(
-                    SYSTEM, _trimmed(messages), tools=self.tools,
+                    self._system(), _trimmed(messages), tools=self.tools,
                     tool_choice={"type": "any", "disable_parallel_tool_use": True}, max_tokens=1000,
                 )
                 content = response.get("content") or []
@@ -209,6 +210,9 @@ class BrowserAgent:
         except RunEnded:
             pass
         return self.result
+
+    def _system(self):
+        return SYSTEM + "\n\n" + RESUMING if self.brief.resume else SYSTEM
 
     def _view(self):
         return self._look()[0]
@@ -325,13 +329,36 @@ class BrowserAgent:
 
     # Payment tools: only offered when the brief may pay, and checked here as well ---------------
 
-    def _tool_restart_purchase(self):
-        if not self.brief.resume:
-            return "REFUSED: there is no earlier order to leave; this is already a normal purchase."
+    def _open_first_page(self):
+        """The store's home page, or when resuming the saved order's page. If that page is not the order (it did not
+        load, or shows no QR and not the saved total), code restarts at once: the model never sees it."""
+        resume = self.brief.resume
+        if not resume:
+            self.page.goto(self.brief.store_url)
+            return
+        try:
+            self.page.goto(resume["order_url"])
+            there = self._is_qr_page(resume["total_inr"])
+        except Exception:
+            there = False
+        if not there:
+            self._restart()
+
+    def _restart(self):
+        """Leaves a resumed order: the purchase becomes a normal one that needs its own approval."""
         self.gate.clear_qr_only()
         self.brief.resume = None
         self.chat.say(RESTART_TEXT)
-        self.page.goto(self.brief.store_url)
+        try:
+            self.page.goto(self.brief.store_url)
+        except Exception:  # right after a failed load the browser may still be showing its error page: once more
+            self._settle()
+            self.page.goto(self.brief.store_url)
+
+    def _tool_restart_purchase(self):
+        if not self.brief.resume:
+            return "REFUSED: there is no earlier order to leave; this is already a normal purchase."
+        self._restart()
         return "Opened the shop's home page. Start the purchase from the beginning, as a normal purchase."
 
     def _tool_request_approval(self, total_inr, summary):

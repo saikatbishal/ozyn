@@ -124,8 +124,12 @@ def test_dead_after_the_order_page_but_the_order_is_gone_the_retry_starts_again(
     requests.post(f"{shop}/mock/reset").raise_for_status()
     assert orders(shop) == []
 
-    second = User(shop)
-    result = attempt(shop, monkeypatch, second)
+    second, shopper = User(shop), ScriptedShopper(["milk"])
+    result = attempt(shop, monkeypatch, second, create=shopper)
+    assert "restart_purchase" not in [name for name, _ in shopper.calls]  # code restarted, not the model
+    assert f"URL: {shop}/\n" in shopper.views[0]  # the first model call sees the store's home page
+    assert "/payment/" not in shopper.views[0] and "restart_purchase" not in shopper.tool_history[0]
+    assert "Resuming" not in shopper.systems[0]
     assert result.status == "paid", result.note
     assert recovery_said(second) == [PICKING_UP, RESTART]
     assert second.approval_amounts == [93] and second.qr_amounts == [93]
@@ -275,3 +279,12 @@ def test_restart_purchase_is_offered_only_while_resuming_and_resets_the_resume_s
     with pytest.raises(GateClosed):
         agent.gate.check_qr(93)  # a normal approval is needed from here
 
+
+
+def test_a_saved_order_page_that_does_not_load_restarts_in_code(shop, page):
+    user = User(shop)
+    agent = resuming_agent(shop, page, user)
+    agent.brief.resume["order_url"] = "http://127.0.0.1:1/payment/x"  # nothing listens there
+    agent._open_first_page()
+    assert user.messages == [RESTART] and agent.brief.resume is None and agent.gate.qr_only_total is None
+    assert page.url.rstrip("/") == shop
