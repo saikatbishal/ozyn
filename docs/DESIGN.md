@@ -234,9 +234,11 @@ the three above are only readable against it.
   swap is small. Two concurrent runs of one request would also interleave in a single file.
 - **"Is this the order page?" is a weak check** — a QR-shaped element plus the approved total. A real shop
   would key off an order id. I pinned the QR to the exact saved URL to limit the damage.
-- **The request key is the user's exact words,** so "order 1 L milk" and "order a litre of milk" are two
-  requests. Fuzzy matching risks collapsing two genuinely different orders into one, which is worse than
-  asking twice, so I left it strict.
+- **The crash-recovery key is the user's exact words** (case and spacing aside). It only decides whether a
+  new message is a retry of an unfinished purchase in the journal, so "order 1 L milk" and "order a litre
+  of milk" count as two requests there. Fuzzy matching risks resuming the wrong order, which is worse than
+  asking twice, so I left it strict. Searching the shop is separate: the model picks its own short search
+  words and tries others ("spice", then "masala") on purpose.
 - **The page view is text plus a numbered element list, no screenshots.** Enough for FreshCart, cheaper,
   and far easier to test — but a site with prices in images would break it.
 - **No CAPTCHA handling, no real payment path, no multi-store support,** and one tool call per turn. Out
