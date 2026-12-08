@@ -5,7 +5,7 @@ Whether a run may pay is decided by one typed field, `payment_mode`, never by th
 """
 
 from dataclasses import asdict, dataclass, field
-from typing import Literal, Optional
+from typing import Literal, Optional, get_args
 
 Intent = Literal["lookup", "purchase"]
 PaymentMode = Literal["never", "after_approval"]
@@ -30,7 +30,14 @@ class TaskBrief:
     max_total_inr: Optional[int] = None  # a ceiling the user gave in their first message, if any
 
     def __post_init__(self):
+        if self.intent not in get_args(Intent):
+            raise ValueError(f"intent must be one of {get_args(Intent)}, got {self.intent!r}")
+        if self.payment_mode not in get_args(PaymentMode):
+            raise ValueError(f"payment_mode must be one of {get_args(PaymentMode)}, got {self.payment_mode!r}")
         self.items = [i if isinstance(i, Item) else Item(**i) for i in self.items]
+        for item in self.items:
+            if item.qty < 1:
+                raise ValueError(f"qty must be at least 1, got {item.qty} for {item.name!r}")
         # A lookup can never pay, whatever else the planner wrote.
         if self.intent == "lookup":
             self.payment_mode = "never"
