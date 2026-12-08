@@ -27,7 +27,10 @@ SCHEMA = {
         },
         "max_total_inr": {
             "type": ["integer", "null"],
-            "description": "for conditional: the highest total in rupees they accept, if the condition is a price limit; else null",
+            "description": (
+                "for conditional: if the condition is a price limit, the highest total the user accepts, "
+                "inclusive, in whole rupees ('under 90' -> 89, '90 or less' -> 90, 'up to 100' -> 100); else null"
+            ),
         },
         "question": {"type": ["string", "null"], "description": "for question: their question in plain words; else null"},
         "change": {"type": ["string", "null"], "description": "for change: what they want changed; else null"},
@@ -60,7 +63,10 @@ def classify(reply, amount_inr, summary):
         schema=SCHEMA,
     )
     kind = filled.get("kind") if filled.get("kind") in KINDS else "unclear"
-    return Reading(kind, filled.get("max_total_inr"), filled.get("question"), filled.get("change"))
+    limit = filled.get("max_total_inr")
+    if isinstance(limit, bool) or not isinstance(limit, int) or limit < 0:
+        limit = None
+    return Reading(kind, limit, filled.get("question"), filled.get("change"))
 
 
 ANSWER_SYSTEM = """You are a shopping assistant in a chat. The user asked a question before approving a payment.
@@ -70,4 +76,5 @@ that is added after your answer."""
 
 
 def answer_question(question, page_text, amount_inr):
-    return llm.text(ANSWER_SYSTEM, f"Checkout page:\n{page_text[:3000]}\n\nTotal: ₹{amount_inr}\nQuestion: {question}")
+    answer = llm.text(ANSWER_SYSTEM, f"Checkout page:\n{page_text[:3000]}\n\nTotal: ₹{amount_inr}\nQuestion: {question}")
+    return answer or f"I can't see more detail on the page. The total is ₹{amount_inr}."
