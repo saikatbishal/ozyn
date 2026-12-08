@@ -226,6 +226,32 @@ def test_a_lookup_never_touches_the_journal(shop, monkeypatch, tmp_path):
     assert not (tmp_path / "runs" / "journal").exists()
 
 
+def test_a_retry_that_restarts_and_dies_at_its_new_pay_click_is_not_taken_for_the_old_order(shop, monkeypatch, tmp_path):
+    attempt(shop, monkeypatch, User(shop, die_on_qr=True), die=True)
+    requests.post(f"{shop}/mock/reset").raise_for_status()  # the old order is gone
+    original = Journal.order_page
+
+    # the second run restarts in code, then dies at its new pay click (before it notes the new order page)
+    with monkeypatch.context() as patch:
+        calls = []
+
+        def die_on_new_order_page(self, url, total):
+            calls.append(url)
+            if len(calls) > 1:  # the first call is the carry-over, the second is the new order's page
+                raise Killed()
+            original(self, url, total)
+
+        patch.setattr(Journal, "order_page", die_on_new_order_page)
+        attempt(shop, monkeypatch, User(shop), die=True)
+    state = journal_of(shop, tmp_path).unfinished()
+    assert state.pay_clicked and state.order_url is None and state.approved_total == 93
+
+    third = User(shop)
+    assert attempt(shop, monkeypatch, third).status == "paid"
+    assert recovery_said(third) == [CANT_TELL]
+    assert third.approval_amounts == [93]
+
+
 # The gate and the tools while resuming ------------------------------------------------------------------
 
 
@@ -279,6 +305,12 @@ def test_restart_purchase_is_offered_only_while_resuming_and_resets_the_resume_s
     with pytest.raises(GateClosed):
         agent.gate.check_qr(93)  # a normal approval is needed from here
 
+
+def test_the_qr_only_allowance_needs_the_order_page_itself(shop, page):
+    agent = resuming_agent(shop, page, User(shop))
+    page.goto(f"{shop}/payment/other")  # some other page, even one with the total and a QR
+    assert agent._dispatch("send_payment_qr", {"ref": 1, "total_inr": 93}).startswith("REFUSED")
+    assert agent.gate.paid is False
 
 
 def test_a_saved_order_page_that_does_not_load_restarts_in_code(shop, page):

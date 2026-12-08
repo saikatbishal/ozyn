@@ -348,6 +348,7 @@ class BrowserAgent:
         """Leaves a resumed order: the purchase becomes a normal one that needs its own approval."""
         self.gate.clear_qr_only()
         self.brief.resume = None
+        self._note("started", self.brief.task_id)  # a fresh attempt: the carried-over order is not this purchase's
         self.chat.say(RESTART_TEXT)
         try:
             self.page.goto(self.brief.store_url)
@@ -411,6 +412,8 @@ class BrowserAgent:
 
     def _tool_send_payment_qr(self, ref, total_inr):
         self.gate.check_qr(total_inr)
+        if self.brief.resume and self._url() != self.brief.resume["order_url"]:
+            return "REFUSED: the earlier order's QR is on its own payment page, which this page is not."
         element = locate(self.page, ref)
         if element.evaluate("el => el.tagName.toLowerCase()") not in QR_TAGS:
             return f"REFUSED: [{ref}] is not the QR code image. Use the QR code element."

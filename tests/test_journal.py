@@ -84,6 +84,14 @@ def test_a_young_attempt_is_unfinished_and_an_old_one_is_not(tmp_path):
     assert journal.unfinished() is None
 
 
+def test_an_event_from_the_future_is_not_young(tmp_path):
+    clock = Clock()
+    journal = open_journal(tmp_path, clock)
+    journal.started("t1")
+    clock.t -= 60  # the clock now reads earlier than the last event
+    assert journal.unfinished() is None
+
+
 def test_the_limit_counts_from_the_last_event(tmp_path):
     clock = Clock()
     journal = open_journal(tmp_path, clock)

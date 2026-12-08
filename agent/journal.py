@@ -108,7 +108,8 @@ class Journal:
             attempt = events[starts[-1]:]
             if any(event["event"] == "closed" for event in attempt):
                 return None
-            if self._now() - float(attempt[-1]["t"]) >= window:
+            age = self._now() - float(attempt[-1]["t"])
+            if age < 0 or age >= window:  # too old, or from a clock that is ahead of ours: not known to be young
                 return None
             return _state(attempt)
         except Exception:  # unreadable, corrupt or odd: no recovery
