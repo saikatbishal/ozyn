@@ -16,6 +16,7 @@ from agent.browser import locate, looks_like_pay_control, observe
 from agent.config import settings
 from agent.contract import RunResult
 from agent.gate import GateClosed, PaymentGate
+from agent.trace import Trace
 
 OMITTED = "(older page view omitted)"
 STUCK_NOTE = "STUCK: that did not change anything; try something else."
@@ -113,7 +114,8 @@ class RunEnded(Exception):
 
 
 class BrowserAgent:
-    def __init__(self, brief, page, chat, now=time.monotonic):
+    def __init__(self, brief, page, chat, now=time.monotonic, trace=None):
+        self.trace = trace or Trace(brief.task_id, ".", enabled=False)
         self.brief = brief
         self.now = now  # seconds; a test can replace it
         self.page = page
@@ -190,6 +192,20 @@ class BrowserAgent:
         return outcome
 
     def _dispatch(self, name, args):
+        outcome = "(run ended)"
+        try:
+            outcome = self._run_tool(name, args)
+            return outcome
+        finally:
+            self.trace.step(name, args, outcome, self._url())
+
+    def _url(self):
+        try:
+            return self.page.url
+        except Exception:
+            return None
+
+    def _run_tool(self, name, args):
         handler = getattr(self, f"_tool_{name}", None)
         if handler is None:
             return f"ERROR: unknown tool {name}"
@@ -248,6 +264,7 @@ class BrowserAgent:
                 self._end("no_answer", "I didn't get the code, so I stopped there. Nothing was paid.")
             code = str(code).strip()
             self._code, self._code_at = code, self.now()
+            self.trace.secret(code)  # the code and the user's reply to the request never reach the trace
         locate(self.page, ref).fill(code)
         return f"Typed the user's code into [{ref}]. Now submit it."
 
@@ -271,7 +288,12 @@ class BrowserAgent:
         view = observe(self.page)
         if not _shows_amount(view.text, total_inr):
             return f"REFUSED: the page does not show ₹{total_inr}. Go to the payment summary and read the total."
-        outcome = self.desk.seek(int(total_inr), summary, view.text)
+        logged = len(self.desk.records)
+        try:
+            outcome = self.desk.seek(int(total_inr), summary, view.text)
+        finally:
+            for record in self.desk.records[logged:]:
+                self.trace.approval(record.amount_inr, record.kind)
         self.result.approvals = list(self.desk.records)
         self.result.total_inr = int(total_inr)
         if outcome == APPROVED:
