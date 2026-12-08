@@ -26,6 +26,13 @@ STUCK_NOTE = "STUCK: that did not change anything; try something else."
 STUCK_AFTER = 3  # the same call this many times in a row on an unchanged page gets the STUCK note
 QR_TAGS = {"svg", "img", "canvas"}
 STUCK_END = 6  # and this many ends the run
+# Going back to a page already seen, unchanged, is a loop too even when the steps in between differ (searching
+# "spice", then "masala", then "spice" again). Arrivals at one unchanged page: this many get REVISIT_NOTE...
+REVISIT_AFTER = 3
+REVISIT_END = 6  # ...and this many end the run
+REVISIT_NOTE = ("REVISIT: you have come back to this same unchanged page {count} times; it will not show anything "
+                "new. Try something different, or finish if what you need is not here.")
+GIST_CHARS = 200  # of an older page's text kept in the history, so the model remembers what it already saw
 MAX_OTP_REQUESTS = 4  # asks of the user per run
 CODE_REUSE_SECONDS = 90  # a code this young is typed again without asking
 
@@ -167,6 +174,7 @@ class BrowserAgent:
         self._otp_requests = 0
         self._last_call = None  # (tool, arguments, page url and text) of the previous step
         self._repeats = 0
+        self._arrivals = {}  # page (url and text) -> how many steps arrived at it from a different page
         parts = urlparse(brief.store_url)
         self.origin = f"{parts.scheme}://{parts.netloc}"
 
@@ -230,8 +238,10 @@ class BrowserAgent:
             return text, (None, text)
 
     def _check_stuck(self, name, args, page_key, outcome):
-        """The same call again and again on a page that does not change: warn, then give up."""
+        """Loops: the same call again and again on a page that does not change, or coming back to a page already
+        seen unchanged. Warns, then gives up."""
         call = (name, json.dumps(args, sort_keys=True, default=str), page_key)
+        arrived = self._last_call is None or self._last_call[2] != page_key
         self._repeats = self._repeats + 1 if call == self._last_call else 1
         self._last_call = call
         if self._repeats >= STUCK_END:
@@ -239,6 +249,13 @@ class BrowserAgent:
                                 "Nothing was paid.")
         if self._repeats >= STUCK_AFTER:
             return f"{STUCK_NOTE} {outcome}"
+        if arrived:
+            count = self._arrivals[page_key] = self._arrivals.get(page_key, 0) + 1
+            if count >= REVISIT_END:
+                self._end("failed", "I kept going back to the same pages on the shop's site without getting "
+                                    "anywhere, so I stopped. Nothing was paid.")
+            if count >= REVISIT_AFTER:
+                return f"{REVISIT_NOTE.format(count=count)} {outcome}"
         return outcome
 
     def _dispatch(self, name, args):
@@ -465,6 +482,17 @@ def _add_user_text(messages, text):
     messages[-1] = {"role": "user", "content": list(content) + [block]}
 
 
+def _without_page_view(content):
+    """A tool result with its page view cut to the url and the start of the page's text."""
+    outcome, _, view = content.partition("\n\nCurrent page:\n")
+    url = re.search(r"^URL: (.*)$", view, re.M)
+    text = view.partition("Page text:\n")[2].partition("\n\nElements:\n")[0]
+    if len(text) > GIST_CHARS:
+        text = text[:GIST_CHARS].rstrip() + "…"
+    gist = f" It was {url.group(1)}, showing: {text}" if url and text else ""
+    return f"{outcome}\n{OMITTED}{gist}"
+
+
 def _trimmed(messages):
     """Keeps every action and result, but only the latest full page view, to keep each call small."""
     last = len(messages) - 1
@@ -473,7 +501,7 @@ def _trimmed(messages):
         content = message["content"]
         if index != last and index != 0 and message["role"] == "user" and isinstance(content, list):
             content = [
-                {**part, "content": part["content"].split("\n\nCurrent page:\n")[0] + f"\n{OMITTED}"}
+                {**part, "content": _without_page_view(part["content"])}
                 if part.get("type") == "tool_result" and isinstance(part.get("content"), str) else part
                 for part in content
             ]

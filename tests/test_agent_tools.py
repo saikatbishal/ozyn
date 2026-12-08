@@ -400,3 +400,22 @@ def test_with_two_tool_calls_in_one_turn_only_the_first_runs(shop, page, monkeyp
     assert_valid_history(history)
     answers = {p["tool_use_id"]: p["content"] for p in history[2]["content"]}
     assert answers["a"].startswith("Opened") and answers["b"].startswith("SKIPPED: only one tool runs per turn")
+
+
+def test_an_older_page_view_keeps_its_url_and_the_start_of_its_text():
+    from agent.browser_agent import OMITTED, _trimmed
+
+    view = "URL: http://shop/?q=spice\nTitle: FreshCart\n\nPage text:\nSearch No products match.\n\nElements:\n[1] a"
+    messages = [{"role": "user", "content": "brief"},
+                {"role": "assistant", "content": [{"type": "tool_use", "id": "a", "name": "goto", "input": {}}]},
+                {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "a",
+                                              "content": f"Opened it\n\nCurrent page:\n{view}"}]},
+                {"role": "assistant", "content": [{"type": "tool_use", "id": "b", "name": "goto", "input": {}}]},
+                {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "b", "content": "latest"}]}]
+    older = _trimmed(messages)[2]["content"][0]["content"]
+    assert older == f"Opened it\n{OMITTED} It was http://shop/?q=spice, showing: Search No products match."
+    assert "Elements:" not in older
+
+    long_view = view.replace("No products match.", "x" * 500)
+    messages[2]["content"][0]["content"] = f"Opened it\n\nCurrent page:\n{long_view}"
+    assert _trimmed(messages)[2]["content"][0]["content"].endswith("x" * 193 + "…")

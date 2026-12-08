@@ -156,3 +156,24 @@ def test_a_run_that_has_paid_refuses_to_pay_again(shop, page, monkeypatch):
     reply = agent._dispatch("pay", {"ref": 1, "total_inr": 93})
     assert reply == "REFUSED: this run has already paid"
     assert len(requests.get(f"{shop}/mock/orders").json()) == 1
+
+
+def test_coming_back_to_the_same_pages_is_noted_and_then_stopped(shop, page, monkeypatch):
+    # The loop from a real run: a product the shop does not sell, searched as "spice", "masala", "spice", ...
+    # Every step changes the page, so the same-step rule never fires; arriving at a seen page again must.
+    urls, views = ["/?q=spice", "/?q=masala"] * 10, []
+
+    def alternate(system, messages, **_):
+        last = messages[-1]["content"]
+        views.append(last if isinstance(last, str) else last[-1]["content"])
+        return {"content": [{"type": "tool_use", "id": f"t{len(views)}", "name": "goto",
+                             "input": {"url": urls[len(views) - 1]}}]}
+
+    monkeypatch.setattr(browser_agent.llm, "create", alternate)
+    user = User({}, shop)
+    result = BrowserAgent(brief_for(shop), page, user).run()
+    assert result.status == "failed" and len(views) == 11  # step 11, the 6th arrival at the spice page, ends it
+    noted = [v.startswith("REVISIT:") for v in views[1:]]  # views[i] answers step i
+    assert noted == [False] * 4 + [True] * 6
+    assert "come back to this same unchanged page 3 times" in views[5]
+    assert "Nothing was paid" in user.messages[-1]
