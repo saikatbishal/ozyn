@@ -90,6 +90,18 @@ def test_request_approval_describes_itself_as_a_step_not_the_end():
     assert "not the end" in tool["description"]
 
 
+def test_the_prompt_tells_the_model_how_to_handle_a_send_code_link_that_changes_nothing():
+    from agent.browser_agent import SYSTEM
+
+    fill_otp = next(t for t in NAV_TOOLS if t["name"] == "fill_otp")["description"]
+    assert "look exactly the same" in fill_otp and "just used its send-code link" in fill_otp
+    assert "click the link once" in SYSTEM and "Never click a send-code link twice in a row" in SYSTEM
+    assert "new_code_sent false" in SYSTEM and "wrong or expired" in SYSTEM
+    assert "exactly as it is\n  written" in SYSTEM
+    approval = next(t for t in PAY_TOOLS if t["name"] == "request_approval")["description"]
+    assert "not the amount of one line" in approval
+
+
 # The agent sees the shop only through the browser.
 
 def agent_sources():

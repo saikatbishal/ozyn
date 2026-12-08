@@ -91,6 +91,15 @@ def test_five_server_errors_give_up(post):
     assert len(post.calls) == 5
 
 
+def test_no_sleep_after_the_last_attempt(post, monkeypatch):
+    sleeps = []
+    monkeypatch.setattr(llm, "_sleep", sleeps.append)
+    post.script = [FakeResponse(500, text="boom") for _ in range(5)]
+    with pytest.raises(llm.LLMError):
+        llm.create("s", [])
+    assert sleeps == [1, 2, 4, 8]
+
+
 def test_missing_key_raises_before_http(post, monkeypatch):
     monkeypatch.delenv("ANTHROPIC_API_KEY")
     with pytest.raises(llm.LLMError, match="ANTHROPIC_API_KEY is not set"):

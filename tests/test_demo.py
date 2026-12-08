@@ -74,6 +74,14 @@ def test_main_runs_the_agent_with_the_chaos_switch_on_and_prints_the_orders(monk
     monkeypatch.delenv("OZYN_HEADLESS", raising=False)  # main set it; keep the rest of the suite clean
 
 
+def test_main_shows_the_window_unless_headless_is_asked_for(monkeypatch):
+    monkeypatch.setenv("OZYN_HEADLESS", "1")  # even if the environment says headless, a demo shows the window
+    seen = {}
+    demo.main(["--message", "x", "--port", "0"], run=fake_run_factory(seen), make_chat=lambda shop_url: None)
+    assert seen["headless"] == "0"
+    monkeypatch.delenv("OZYN_HEADLESS", raising=False)
+
+
 def test_main_asks_in_the_terminal_when_there_is_no_message(monkeypatch, capsys):
     seen = {}
     code = demo.main(["--port", "0"], run=fake_run_factory(seen), make_chat=lambda shop_url: None,

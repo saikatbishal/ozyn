@@ -47,7 +47,7 @@ def settings():
         api_key=os.environ.get("ANTHROPIC_API_KEY", ""),
         model=model,
         fast_model=os.environ.get("OZYN_FAST_MODEL") or model,
-        headless=os.environ.get("OZYN_HEADLESS") == "1",
+        headless=os.environ.get("OZYN_HEADLESS", "").strip().lower() not in ("0", "false", "no"),
         max_steps=int(os.environ.get("OZYN_MAX_STEPS") or 50),
         runs_dir=os.environ.get("OZYN_RUNS_DIR") or "runs",
         trace=os.environ.get("OZYN_TRACE") != "0",

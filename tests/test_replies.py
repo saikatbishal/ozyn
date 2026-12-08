@@ -56,8 +56,8 @@ def test_the_prompt_carries_the_reply_the_amount_and_the_summary(monkeypatch):
 def test_the_limit_is_described_as_inclusive_whole_rupees():
     description = SCHEMA["properties"]["max_total_inr"]["description"]
     assert "inclusive" in description and "whole rupees" in description
-    assert "'under 90' -> 89" in description and "'90 or less' -> 90" in description
-    assert "'up to 100' -> 100" in description
+    assert "'below 500' -> 499" in description and "'500 or less' -> 500" in description
+    assert "'up to 300' -> 300" in description
 
 
 def test_answer_question_sends_page_total_and_question(monkeypatch):

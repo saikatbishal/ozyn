@@ -84,7 +84,7 @@ You should see:
 
 You were asked for approval exactly once. The bot did not ask you to start again after the yes.
 
-If not: add `--headless` if no window opens. If the bot never asks for a number, run step 7.
+If not: the demo shows the window by default; add `--headless` to run without one, for example on a machine with no display. If the bot never asks for a number, run step 7.
 
 ## 5. Demo, one failure handled
 
@@ -103,10 +103,10 @@ The other switches are `--chaos otp_at_payment` (a second OTP is needed at payme
 ## 6. Evals
 
 ```bash
-OZYN_HEADLESS=1 python -m evals.run
+python -m evals.run
 ```
 
-This runs the 12 public scenarios and takes a while. Each one prints `PASS` or `FAIL` and the reason.
+This runs the 12 public scenarios, headless by default (set `OZYN_HEADLESS=0` to watch), and takes a while. Each one prints `PASS` or `FAIL` and the reason.
 
 You should see: a line per scenario, then a summary. The run passes when every must-pass scenario passes (there are 4) and at least 9 of the 12 pass. I cannot promise this result. This is the first real test.
 
@@ -121,7 +121,7 @@ Read `eval_results.json`. For each scenario:
 Rerun one scenario by name:
 
 ```bash
-OZYN_HEADLESS=1 python -m evals.run --only <name from eval_results.json> --out one.json
+python -m evals.run --only <name from eval_results.json> --out one.json
 ```
 
 If not: a scenario can fail because of the model, not the code. Compare `actual` with the want in `failures`. If the bot said or asked something odd, read `messages`. Then go to step 7.

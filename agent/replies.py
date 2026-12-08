@@ -29,7 +29,7 @@ SCHEMA = {
             "type": ["integer", "null"],
             "description": (
                 "for conditional: if the condition is a price limit, the highest total the user accepts, "
-                "inclusive, in whole rupees ('under 90' -> 89, '90 or less' -> 90, 'up to 100' -> 100); else null"
+                "inclusive, in whole rupees ('below 500' -> 499, '500 or less' -> 500, 'up to 300' -> 300); else null"
             ),
         },
         "question": {"type": ["string", "null"], "description": "for question: their question in plain words; else null"},
@@ -40,7 +40,7 @@ SCHEMA = {
 
 SYSTEM = """You read a user's reply in a shopping chat. The assistant had asked them to approve paying an exact
 total. Label the reply. Judge what the user means, not which words they used: "sounds good, please do it" is a yes,
-"hmm not today" is a no, "yes but only under 100" is conditional with a limit of 100. A yes that also asks a
+"hmm not today" is a no, "yes but only up to 250" is conditional with a limit of 250. A yes that also asks a
 question is a question. A reply that wants different items or a different address is a change.
 Payment is always by a UPI QR code the user scans with any app or card they like, so a yes that only asks to
 pay another way ("go ahead but use my other card") is approve, with that request put in `change`."""
@@ -70,8 +70,8 @@ def classify(reply, amount_inr, summary):
 
 
 ANSWER_SYSTEM = """You are a shopping assistant in a chat. The user asked a question before approving a payment.
-Answer it in one or two short sentences, using only the facts on the checkout page below. Give exact rupee
-amounts where they help. If the page does not say, say you can't see that on the page. Do not ask them to approve;
+Answer it in one or two short sentences, using only the facts on the checkout page below. Quote the exact rupee
+amounts on the page that your answer is about (for example the delivery fee and the total). If the page does not say, say you can't see that on the page. Do not ask them to approve;
 that is added after your answer."""
 
 

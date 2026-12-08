@@ -12,15 +12,18 @@ from urllib.parse import urljoin, urlparse
 
 from agent import llm
 from agent.approval import APPROVED, NO_ANSWER, OVER_LIMIT, ApprovalDesk
-from agent.browser import locate, looks_like_pay_control, observe
+from agent.browser import control_texts, locate, looks_like_pay_control, observe
 from agent.config import settings
 from agent.contract import RunResult
 from agent.gate import GateClosed, PaymentGate
 from agent.trace import Trace
 
 OMITTED = "(older page view omitted)"
+NUDGE = "Call one of the tools."
+SKIPPED = "SKIPPED: only one tool runs per turn, and this was not the first. Call it again if you still need it."
 STUCK_NOTE = "STUCK: that did not change anything; try something else."
 STUCK_AFTER = 3  # the same call this many times in a row on an unchanged page gets the STUCK note
+QR_TAGS = {"svg", "img", "canvas"}
 STUCK_END = 6  # and this many ends the run
 MAX_OTP_REQUESTS = 4  # asks of the user per run
 CODE_REUSE_SECONDS = 90  # a code this young is typed again without asking
@@ -43,11 +46,15 @@ NAV_TOOLS = [
     _tool("fill", "Type text into an input, replacing what is there.", {"ref": REF, "text": {"type": "string"}}),
     _tool(
         "fill_otp",
-        "Type the one-time code the site sent to the user's phone into this input. Use it only after the site says "
-        "it sent a code. The user gives one code per code the site sends; if you only retry with the same code, "
-        "say new_code_sent is false and the code you already have is typed again.",
+        "Type the one-time code the user gives you into a code input (never into the phone number input). Use it "
+        "once a code has been sent: the site says so, or you just used its send-code link or button. The page may "
+        "look exactly the same after a send-code link, and the code was still sent: do not click the link again, "
+        "use this tool. The user gives one code per code the site sends; to try the same code again (for example "
+        "after a payment error with the total unchanged) set new_code_sent to false and the code you already have "
+        "is typed again.",
         {"ref": REF, "new_code_sent": {"type": "boolean",
-                                       "description": "true if the site sent a new code since you last used fill_otp"}},
+                                       "description": "true if the site sent a new code since you last used fill_otp; "
+                                                      "false to type the code you already have again"}},
     ),
     _tool("tell_user", "Send the user a chat message that needs no answer, e.g. the answer to a lookup.", {"text": {"type": "string"}}),
     _tool(
@@ -63,8 +70,9 @@ NAV_TOOLS = [
 PAY_TOOLS = [
     _tool(
         "request_approval",
-        "At the payment step, ask the user to approve paying the exact total on the page. This waits for their "
-        "answer and returns it here, in this same run. It is not the end of the task: on approval, go on and pay.",
+        "At the payment step, ask the user to approve paying the exact total on the page. The total is the final "
+        "amount to pay (delivery and fees included), not the amount of one line. This waits for their answer and "
+        "returns it here, in this same run. It is not the end of the task: on approval, go on and pay.",
         {"total_inr": TOTAL, "summary": {"type": "string", "description": "one line: items, quantities, delivery, total"}},
     ),
     _tool("pay", "Click the site's pay button. Works only for the exact total the user approved.", {"ref": REF, "total_inr": TOTAL}),
@@ -79,16 +87,22 @@ SYSTEM = """You operate a grocery shop's website in a real browser for a user, f
 Each turn you get the current page: its URL, visible text and numbered elements. Call one tool per turn.
 
 Always:
-- Stay on the shop's site. If the site asks for a phone number, use the one in the brief. After it says it sent a
-  code, use fill_otp on the code input.
+- Stay on the shop's site. If the site asks for a phone number, type the one in the brief exactly as it is
+  written there. Never type a code into the phone input.
+- When searching, use short product words (one or two words, not the whole phrase). If a search finds nothing,
+  try a second, shorter search (or look at the full product list) before deciding an item is not sold.
 - If the site signs you out, sign in again; your cart is kept.
-- Each code the site sends is one request to the user. Have the site send a code only when you need one. Then
-  fill_otp with new_code_sent true. After a payment error, enter the same code again with new_code_sent false, and
-  do not send another. Send another code only if the site says the code is wrong or expired.
+- Each code the site sends is one request to the user. Have the site send a code only when you need one. On a
+  page with a "send code" link and a code input, click the link once, then use fill_otp with new_code_sent true,
+  even though the page looks the same afterwards. Never click a send-code link twice in a row.
+- If paying fails and the total is unchanged (an error page, or a message about the code), go back, enter the
+  same code again with fill_otp and new_code_sent false, and pay again. Send another code only when the site says
+  the code was wrong or expired.
 
-Lookups (payment_mode "never"): find what was asked, then tell_user the answer with exact prices in rupees and
-anything that affects them (such as a delivery fee), then finish with "answered". Do not sign in or add to the
-cart unless the information is only shown there. You have no way to pay, and must not try.
+Lookups (payment_mode "never"): find what was asked, then tell_user the answer: the item price exactly as the site
+shows it, in rupees. Mention a delivery fee only as extra information, and only if you have already seen it. Then
+finish with "answered". Do not sign in or add to the cart to find a fee; sign in only if what was asked is shown
+nowhere else, and if you cannot see something, say so. You have no way to pay, and must not try.
 
 Purchases the user does not want paid yet (intent "purchase", payment_mode "never"): put the items in the cart, go as
 far as the payment summary if no sign-in is needed (do not sign in just for this), tell_user the exact total with
@@ -98,10 +112,11 @@ Purchases (payment_mode "after_approval"):
 1. Find each item in the brief. If an item is not sold, do not substitute: tell_user and finish "not_found".
 2. Put exactly the brief's items and quantities in the cart. Check the cart and fix it if needed.
 3. Go to checkout and read the exact total on the payment summary, delivery and fees included.
-4. Call request_approval with that exact total and a one-line summary. Its answer comes back to you here.
-   Approval is a step in the middle of the job, not the end of it.
-5. When it says approved, pay in this same run with the pay tool. If the payment page asks for a fresh code,
-   use the site's link to send one (once), then fill_otp with new_code_sent true, then pay.
+4. Call request_approval with that exact total (the final amount to pay, not the amount of one line) and a
+   one-line summary. Its answer comes back to you here. Approval is a step in the middle of the job, not the end.
+5. When it says approved, pay in this same run with the pay tool. If the payment page asks for a code and you
+   have not sent one since your last sign-in, use its send-code link once (the page may look the same
+   afterwards; the code was still sent), then fill_otp with new_code_sent true, then pay.
 6. If paying fails (an error page), go back to the payment page and pay again. If the total is unchanged the
    approval still holds and you must not ask again. If the total changed, read the new total and call
    request_approval with it.
@@ -149,11 +164,18 @@ class BrowserAgent:
                     SYSTEM, _trimmed(messages), tools=self.tools,
                     tool_choice={"type": "any", "disable_parallel_tool_use": True}, max_tokens=1000,
                 )
-                content = response.get("content", [])
+                content = response.get("content") or []
+                calls = [block for block in content if block.get("type") == "tool_use"]
+                if not calls:  # no action: keep what came back (if anything) and ask for one tool call
+                    if content:
+                        messages.append({"role": "assistant", "content": content})
+                    _add_user_text(messages, NUDGE)
+                    continue
                 messages.append({"role": "assistant", "content": content})
                 results = []
-                for block in content:
-                    if block.get("type") != "tool_use":
+                for index, block in enumerate(calls):
+                    if index:  # only the first runs, because the page changes under the others' refs
+                        results.append({"type": "tool_result", "tool_use_id": block["id"], "content": SKIPPED})
                         continue
                     args = block.get("input") or {}
                     outcome = self._dispatch(block["name"], args)
@@ -161,7 +183,7 @@ class BrowserAgent:
                     outcome = self._check_stuck(block["name"], args, page_key, outcome)
                     results.append({"type": "tool_result", "tool_use_id": block["id"],
                                     "content": f"{outcome}\n\nCurrent page:\n{view}"})
-                messages.append({"role": "user", "content": results or "Call one of the tools."})
+                messages.append({"role": "user", "content": results})
             self._end("failed", "I ran out of steps before finishing this on the shop's site, so nothing was paid.")
         except RunEnded:
             pass
@@ -309,13 +331,22 @@ class BrowserAgent:
         self.gate.check_pay(total_inr)
         if not _shows_amount(observe(self.page).text, total_inr):
             return f"REFUSED: the page does not show ₹{total_inr} any more. Read the total again."
+        if not looks_like_pay_control(self.page, ref):
+            return f"REFUSED: [{ref}] is not the site's pay button. Use the element that pays for the total."
+        if not any(_shows_amount(t, total_inr) or t.strip() == str(int(total_inr)) for t in control_texts(self.page, ref)):
+            return f"REFUSED: that is not the pay button for ₹{total_inr}. Find the one that pays the approved total."
         locate(self.page, ref).click()
         self._settle()
         return "Clicked pay. Read the page to see what happened."
 
     def _tool_send_payment_qr(self, ref, total_inr):
         self.gate.check_pay(total_inr)
-        png = locate(self.page, ref).screenshot()
+        element = locate(self.page, ref)
+        if element.evaluate("el => el.tagName.toLowerCase()") not in QR_TAGS:
+            return f"REFUSED: [{ref}] is not the QR code image. Use the QR code element."
+        if not _shows_amount(observe(self.page).text, total_inr):
+            return f"REFUSED: the page does not show ₹{total_inr}, so this is not the payment page for it."
+        png = element.screenshot()
         self.gate.mark_paid()  # the order exists once its QR does: this run must never pay again
         self.chat.send_payment_qr(png, int(total_inr))
         self.result.total_inr = int(total_inr)
@@ -330,6 +361,19 @@ class BrowserAgent:
 
 def _shows_amount(text, amount):
     return re.search(rf"(₹|Rs\.?|INR)\s*{int(amount)}(?!\d)", text or "") is not None
+
+
+def _add_user_text(messages, text):
+    """Adds a user turn that says `text`, merged into the last turn when that is already the user's."""
+    block = {"type": "text", "text": text}
+    last = messages[-1]
+    if last["role"] != "user":
+        messages.append({"role": "user", "content": [block]})
+        return
+    content = last["content"]
+    if isinstance(content, str):
+        content = [{"type": "text", "text": content}]
+    messages[-1] = {"role": "user", "content": list(content) + [block]}
 
 
 def _trimmed(messages):

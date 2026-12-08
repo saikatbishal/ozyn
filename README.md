@@ -11,7 +11,7 @@ python -m tools.demo                      # you play the user in the terminal; a
 ```
 
 The step-by-step check, with what you should see at each step, is in [docs/VERIFY.md](docs/VERIFY.md). The plan is in [docs/PLAN.md](docs/PLAN.md).
-Evals: `OZYN_HEADLESS=1 python -m evals.run`. This code has not yet been run against a real model by its author, so run the evals yourself and use VERIFY.md when a scenario fails.
+Evals: `python -m evals.run` (they run headless by default; `OZYN_HEADLESS=0` shows the window). This code has not yet been run against a real model by its author, so run the evals yourself and use VERIFY.md when a scenario fails.
 
 How it's built:
 

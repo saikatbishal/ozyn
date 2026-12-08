@@ -59,7 +59,7 @@ def test_settings_defaults(monkeypatch):
     assert config.api_key == ""
     assert config.model == "claude-sonnet-5-5"
     assert config.fast_model == config.model
-    assert config.headless is False
+    assert config.headless is True  # headless unless OZYN_HEADLESS=0
     assert config.max_steps == 50
 
 
@@ -67,9 +67,16 @@ def test_settings_read_environment_at_call_time(monkeypatch):
     clean(monkeypatch)
     monkeypatch.setenv("ANTHROPIC_API_KEY", "k")
     monkeypatch.setenv("OZYN_MODEL", "big")
-    monkeypatch.setenv("OZYN_HEADLESS", "1")
+    monkeypatch.setenv("OZYN_HEADLESS", "0")
     monkeypatch.setenv("OZYN_MAX_STEPS", "7")
     config = settings()
-    assert (config.api_key, config.model, config.fast_model, config.headless, config.max_steps) == ("k", "big", "big", True, 7)
+    assert (config.api_key, config.model, config.fast_model, config.headless, config.max_steps) == ("k", "big", "big", False, 7)
     monkeypatch.setenv("OZYN_FAST_MODEL", "small")
     assert settings().fast_model == "small"
+
+
+def test_headless_is_on_unless_the_variable_says_zero(monkeypatch):
+    clean(monkeypatch)
+    for value, expected in [("1", True), ("", True), ("0", False), ("false", False)]:
+        monkeypatch.setenv("OZYN_HEADLESS", value)
+        assert settings().headless is expected
