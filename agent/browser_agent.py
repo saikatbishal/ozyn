@@ -95,9 +95,10 @@ Always:
 - Each code the site sends is one request to the user. Have the site send a code only when you need one. On a
   page with a "send code" link and a code input, click the link once, then use fill_otp with new_code_sent true,
   even though the page looks the same afterwards. Never click a send-code link twice in a row.
-- If paying fails and the total is unchanged (an error page, or a message about the code), go back, enter the
-  same code again with fill_otp and new_code_sent false, and pay again. Send another code only when the site says
-  the code was wrong or expired.
+- After any payment error, when the payment page asks for the code again, enter the same code with fill_otp and
+  new_code_sent false; do not send another. A code stays valid for a short while, whatever the total. Send another
+  code only when the site says the code was wrong or expired. (A changed total still needs a new
+  request_approval before you pay.)
 
 Lookups (payment_mode "never"): find what was asked, then tell_user the answer: the item price exactly as the site
 shows it, in rupees. Mention a delivery fee only as extra information, and only if you have already seen it. Then
@@ -169,7 +170,7 @@ class BrowserAgent:
                 if not calls:  # no action: keep what came back (if anything) and ask for one tool call
                     if content:
                         messages.append({"role": "assistant", "content": content})
-                    _add_user_text(messages, NUDGE)
+                    _add_user_text(messages, f"{NUDGE}\n\nCurrent page:\n{self._view()}")
                     continue
                 messages.append({"role": "assistant", "content": content})
                 results = []

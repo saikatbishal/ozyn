@@ -360,7 +360,7 @@ def test_an_empty_model_turn_is_not_stored_and_the_next_call_gets_a_nudge(shop, 
     assert result.status == "failed" and len(seen) == 2
     second = seen[1]
     assert [m["role"] for m in second] == ["user"]  # nothing empty stored; the nudge joined the user turn
-    assert second[0]["content"][-1] == {"type": "text", "text": "Call one of the tools."}
+    assert second[0]["content"][-1]["text"].startswith("Call one of the tools.\n\nCurrent page:")
     assert_valid_history(second)
 
 
@@ -369,8 +369,20 @@ def test_a_text_only_turn_is_kept_and_followed_by_a_nudge(shop, page, monkeypatc
     result, seen, _ = run_scripted(shop, page, monkeypatch, [{"content": [text]}, {"content": [FINISH]}])
     second = seen[1]
     assert [m["role"] for m in second] == ["user", "assistant", "user"]
-    assert second[1]["content"] == [text] and second[2]["content"][-1]["text"] == "Call one of the tools."
+    assert second[1]["content"] == [text] and second[2]["content"][-1]["text"].startswith("Call one of the tools.")
     assert_valid_history(second)
+
+
+def test_the_call_after_an_empty_or_text_only_turn_still_has_a_current_page_view(shop, page, monkeypatch):
+    from agent.browser_agent import _trimmed
+
+    turns = [{"content": []}, {"content": [{"type": "text", "text": "hm"}]}, {"content": [FINISH]}]
+    seen = []
+    monkeypatch.setattr("agent.browser_agent.llm.create",
+                        lambda system, messages, **_: (seen.append(_trimmed(messages)), turns.pop(0))[1])
+    make_agent(shop, page, Chat()).run()
+    for sent in seen[1:]:
+        assert "Current page:" in json.dumps(sent[-1]["content"]) and "URL:" in json.dumps(sent[-1]["content"])
 
 
 def test_empty_turns_count_as_steps(shop, page, monkeypatch):

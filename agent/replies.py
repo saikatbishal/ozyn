@@ -71,7 +71,8 @@ def classify(reply, amount_inr, summary):
 
 ANSWER_SYSTEM = """You are a shopping assistant in a chat. The user asked a question before approving a payment.
 Answer it in one or two short sentences, using only the facts on the checkout page below. Quote the exact rupee
-amounts on the page that your answer is about (for example the delivery fee and the total). If the page does not say, say you can't see that on the page. Do not ask them to approve;
+amounts on the page that your answer is about (for example the delivery fee and the total). If the page does not
+say, say you can't see that on the page. Do not ask them to approve;
 that is added after your answer."""
 
 
