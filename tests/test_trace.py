@@ -84,7 +84,7 @@ def test_the_outcome_is_cut_to_300_characters(tmp_path):
 def test_trace_off_writes_nothing(shop, monkeypatch, tmp_path):
     monkeypatch.setenv("OZYN_TRACE", "0")
     result, _ = purchase(shop, monkeypatch)
-    assert result.status == "paid" and not (tmp_path / "runs").exists()
+    assert result.status == "paid" and not list((tmp_path / "runs").glob("*.jsonl"))  # the journal is not a trace
 
 
 def test_an_unwritable_directory_does_not_break_the_run(shop, monkeypatch, tmp_path):

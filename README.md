@@ -24,6 +24,7 @@ How it's built:
 | `agent/gate.py` | Code that refuses to pay unless the user approved this exact total |
 | `agent/approval.py` | Asks once per total, waits inside the run, acts on the reply's label |
 | `agent/replies.py` | Model labels the reply: approve, decline, question, conditional, change, unclear |
+| `agent/journal.py` | Durable record of how far a purchase got (`runs/journal/`), so a retry after a crash never orders twice or pays on an old yes |
 | `agent/trace.py` | Writes `runs/<time>-<task>.jsonl`, one line per event |
 | `tools/doctor.py` | `python -m tools.doctor [--offline]`: checks Python, packages, Chromium, key, model and shop |
 | `tools/demo.py` | `python -m tools.demo`: starts the shop and runs the agent with you as the user |

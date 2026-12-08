@@ -60,6 +60,7 @@ If not: run the failing file alone, for example `pytest -q tests/test_gate.py`. 
 | `test_browser_view.py`, `test_agent_tools.py` | What the model sees of a page, and what each tool allows. |
 | `test_agent_plumbing.py`, `test_failures.py` | Whole runs in Chromium with a scripted stand-in for the model, under each chaos switch. |
 | `test_main.py` | `agent.main.run` end to end. It never raises. |
+| `test_journal.py`, `test_recovery.py` | The purchase journal, and a retry after a run that died after the yes. |
 | `test_trace.py`, `test_metrics.py` | The run trace and the three production numbers. |
 | `test_guards.py` | Guards against old failures, and the rules of the chat. |
 | `test_llm.py`, `test_config.py` | The model client and the `.env` settings. |
@@ -99,6 +100,28 @@ You should see: two approval questions. The first is ₹93. After you say yes, t
 If not: if it paid ₹93 or ₹103 without the second question, that is a real bug. Save the newest file in `runs/` (step 7). If it asked more than twice, see step 7.
 
 The other switches are `--chaos otp_at_payment` (a second OTP is needed at payment) and `--chaos pay_fail_once` (the first pay attempt gets a gateway error). Expect one paid order in each, and one approval question for the same total.
+
+## Crash after the yes
+
+A run can die after you said yes. The agent keeps a small journal in `runs/journal/`, one file per request (same phone, same shop, same words, case and spacing aside). A retry reads it and never places a second order, and never pays on a yes from an earlier run.
+
+To try it by hand, run the shop on its own, because `tools.demo` keeps the shop inside its own process and a killed demo takes the shop and its orders with it:
+
+1. In one terminal: `python -m shop.app`. In a second: `python -m agent.main`, type `Order 1 L milk`, give the OTP (read it at http://127.0.0.1:5050/mock/sms), answer `yes`.
+2. When the terminal says it saved `payment_qr.png` and waits for Enter, kill the agent from a third terminal: `pkill -9 -f agent.main`. Do not press Ctrl-C: that ends the run cleanly and closes the attempt, so there is nothing to recover.
+3. Run `python -m agent.main` again and type the same message.
+
+(With `tools.demo` the retry still works, but the shop starts empty, so you will see the "picking it up" message, then "I couldn't find that earlier order, so I'm starting again.", then a normal run.)
+
+You should see, before the browser opens, one of these:
+
+| Where the first run stopped | What the retry says | What it does |
+| --- | --- | --- |
+| After the order page showed | `My last attempt stopped after your order was placed. I'm picking it up from there.` | Opens that order and sends its QR. No new approval, no new OTP, one order. If it was already paid it says so and sends no QR. If the shop no longer has the order it says so and starts again with a normal approval. |
+| At the pay click, no order page seen | `My last attempt stopped right at the payment step, so I can't tell if that order went through. I'll start again and ask before paying.` | Normal run, asks for approval again. |
+| After the yes, before the pay click | `My last attempt stopped before paying, so nothing was charged. I'll start again.` | Normal run, asks for approval again. |
+
+An attempt is picked up for `OZYN_RESUME_MINUTES` minutes after its last event (default 15). `0` turns recovery off. A run that finished, in any way, never shows these messages, and a lookup never touches the journal.
 
 ## 6. Evals
 

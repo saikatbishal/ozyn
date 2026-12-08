@@ -15,6 +15,10 @@ class ScriptedShopper:
         self.approved = None
         self.sent_pay_otp = False
         self.code_pending = False  # the site sent a code that fill_otp has not used yet
+        self.told_paid = False
+        self.tool_names = set()
+        self.systems = []
+        self.tool_history = []  # the tool names offered at each call
         self.calls = []
         self.views = []
 
@@ -24,6 +28,9 @@ class ScriptedShopper:
         self.views.append(view)
         if "APPROVED:" in view:
             self.approved = int(re.search(r"paying ₹(\d+)", view).group(1))
+        self.tool_names = {tool["name"] for tool in tools or []}
+        self.tool_history.append(self.tool_names)
+        self.systems.append(system)
         name, args = self.decide(view)
         self.calls.append((name, args))
         return {"content": [{"type": "tool_use", "id": f"t{len(self.calls)}", "name": name, "input": args}]}
@@ -40,9 +47,17 @@ class ScriptedShopper:
         def ref(pattern):
             return next(int(n) for n, line in elements if re.search(pattern, line))
 
+        if "restart_purchase" in self.tool_names and "Not Found" in page:  # resuming, and the order is gone
+            return "restart_purchase", {}
         cart = int(re.search(r"Cart \((\d+)\)", page).group(1))
         if "/payment/" in url:
-            return "send_payment_qr", {"ref": ref(r"id=upi-qr"), "total_inr": self.approved}
+            if re.search(r"Order \w+: paid", page):  # resuming, and the order was paid already
+                if self.told_paid:
+                    return "finish", {"status": "answered", "note": "done"}
+                self.told_paid = True
+                return "tell_user", {"text": "Your order is already placed and paid."}
+            total = int(re.search(r"Scan to pay ₹(\d+)", page).group(1))
+            return "send_payment_qr", {"ref": ref(r"id=upi-qr"), "total_inr": total}
         if "total changed" in page or "gateway error" in page or "OTP needed" in page:
             return "goto", {"url": "/checkout"}
         if "/login" in url:

@@ -18,6 +18,7 @@ from agent.contract import RunResult
 from agent.gate import GateClosed, PaymentGate
 from agent.trace import Trace
 
+RESTART_TEXT = "I couldn't find that earlier order, so I'm starting again."
 OMITTED = "(older page view omitted)"
 NUDGE = "Call one of the tools."
 SKIPPED = "SKIPPED: only one tool runs per turn, and this was not the first. Call it again if you still need it."
@@ -66,6 +67,13 @@ NAV_TOOLS = [
         },
     ),
 ]
+
+RESTART_TOOL = _tool(
+    "restart_purchase",
+    "Only while resuming an earlier order: use it when the page does not show that order (not found). It tells the "
+    "user, opens the shop's home page, and from then on the purchase is a normal one that needs a new approval.",
+    {},
+)
 
 PAY_TOOLS = [
     _tool(
@@ -125,19 +133,32 @@ Purchases (payment_mode "after_approval"):
 Never call request_approval before you are on the payment summary with the final total."""
 
 
+RESUMING = """Resuming (the brief has a "resume" entry): an earlier attempt already placed the order and stopped. You start on
+that order's page. Do not search, add to the cart, request approval or pay. Read the page:
+- If it shows the payment QR code for resume.total_inr and does not say the order is already paid, call
+  send_payment_qr with that element and the total, which ends the task.
+- If it says the order is already paid, tell_user that the order is already placed and paid, then finish "answered".
+  Do not send the QR again.
+- If it does not show that order (for example "not found"), call restart_purchase. It tells the user and opens the
+  home page; after that, follow the Purchases steps above from step 1, as for a new purchase."""
+
+
 class RunEnded(Exception):
     pass
 
 
 class BrowserAgent:
-    def __init__(self, brief, page, chat, now=time.monotonic, trace=None):
+    def __init__(self, brief, page, chat, now=time.monotonic, trace=None, journal=None):
         self.trace = trace or Trace(brief.task_id, ".", enabled=False)
+        self.journal = journal  # the purchase journal, or None (lookups and unit tests)
         self.brief = brief
         self.now = now  # seconds; a test can replace it
         self.page = page
         self.chat = chat
         self.gate = PaymentGate(brief.payment_mode)
         self.desk = ApprovalDesk(chat, self.gate, brief.max_total_inr)
+        if brief.resume:  # the order exists already: its QR may go out without a new approval, and nothing else may
+            self.gate.allow_qr_only(brief.resume["total_inr"])
         self.result = RunResult(brief.task_id, "failed")
         self.told_user = False
         self.ended = False
@@ -151,18 +172,18 @@ class BrowserAgent:
 
     @property
     def tools(self):
-        return NAV_TOOLS + (PAY_TOOLS if self.brief.may_pay else [])
+        return NAV_TOOLS + (PAY_TOOLS if self.brief.may_pay else []) + ([RESTART_TOOL] if self.brief.resume else [])
 
     # The loop ---------------------------------------------------------------------------------
 
     def run(self):
         try:
-            self.page.goto(self.brief.store_url)
+            self._open_first_page()
             brief = json.dumps(self.brief.to_dict(), ensure_ascii=False)
             messages = [{"role": "user", "content": f"Task brief:\n{brief}\n\nCurrent page:\n{self._view()}"}]
             for _ in range(settings().max_steps):
                 response = llm.create(
-                    SYSTEM, _trimmed(messages), tools=self.tools,
+                    self._system(), _trimmed(messages), tools=self.tools,
                     tool_choice={"type": "any", "disable_parallel_tool_use": True}, max_tokens=1000,
                 )
                 content = response.get("content") or []
@@ -189,6 +210,9 @@ class BrowserAgent:
         except RunEnded:
             pass
         return self.result
+
+    def _system(self):
+        return SYSTEM + "\n\n" + RESUMING if self.brief.resume else SYSTEM
 
     def _view(self):
         return self._look()[0]
@@ -305,9 +329,44 @@ class BrowserAgent:
 
     # Payment tools: only offered when the brief may pay, and checked here as well ---------------
 
+    def _open_first_page(self):
+        """The store's home page, or when resuming the saved order's page. If that page is not the order (it did not
+        load, or shows no QR and not the saved total), code restarts at once: the model never sees it."""
+        resume = self.brief.resume
+        if not resume:
+            self.page.goto(self.brief.store_url)
+            return
+        try:
+            self.page.goto(resume["order_url"])
+            there = self._is_qr_page(resume["total_inr"])
+        except Exception:
+            there = False
+        if not there:
+            self._restart()
+
+    def _restart(self):
+        """Leaves a resumed order: the purchase becomes a normal one that needs its own approval."""
+        self.gate.clear_qr_only()
+        self.brief.resume = None
+        self._note("started", self.brief.task_id)  # a fresh attempt: the carried-over order is not this purchase's
+        self.chat.say(RESTART_TEXT)
+        try:
+            self.page.goto(self.brief.store_url)
+        except Exception:  # right after a failed load the browser may still be showing its error page: once more
+            self._settle()
+            self.page.goto(self.brief.store_url)
+
+    def _tool_restart_purchase(self):
+        if not self.brief.resume:
+            return "REFUSED: there is no earlier order to leave; this is already a normal purchase."
+        self._restart()
+        return "Opened the shop's home page. Start the purchase from the beginning, as a normal purchase."
+
     def _tool_request_approval(self, total_inr, summary):
         if not self.gate.may_pay:
             raise GateClosed("this task may never pay")
+        if self.brief.resume:
+            raise GateClosed("an earlier order is being resumed: send its QR, or call restart_purchase")
         view = observe(self.page)
         if not _shows_amount(view.text, total_inr):
             return f"REFUSED: the page does not show ₹{total_inr}. Go to the payment summary and read the total."
@@ -320,6 +379,7 @@ class BrowserAgent:
         self.result.approvals = list(self.desk.records)
         self.result.total_inr = int(total_inr)
         if outcome == APPROVED:
+            self._note("approved", int(total_inr))
             return (f"APPROVED: the user approved paying ₹{total_inr}. Continue now, in this same run: pay "
                     f"(send and enter a fresh code first if the payment page asks for one).")
         if outcome == NO_ANSWER:
@@ -329,6 +389,8 @@ class BrowserAgent:
         self._end("declined", "OK, I haven't bought anything.")
 
     def _tool_pay(self, ref, total_inr):
+        if self.brief.resume:
+            raise GateClosed("an earlier order is being resumed: send its QR, or call restart_purchase")
         self.gate.check_pay(total_inr)
         if not _shows_amount(observe(self.page).text, total_inr):
             return f"REFUSED: the page does not show ₹{total_inr} any more. Read the total again."
@@ -336,12 +398,22 @@ class BrowserAgent:
             return f"REFUSED: [{ref}] is not the site's pay button. Use the element that pays for the total."
         if not any(_shows_amount(t, total_inr) or t.strip() == str(int(total_inr)) for t in control_texts(self.page, ref)):
             return f"REFUSED: that is not the pay button for ₹{total_inr}. Find the one that pays the approved total."
+        before = self._url()
+        self._note("pay_clicked", int(total_inr))  # written before the click: a kill right after it is a known unknown
         locate(self.page, ref).click()
         self._settle()
+        try:
+            after = self._url()
+            if after and after != before and self._is_qr_page(total_inr):
+                self._note("order_page", after, int(total_inr))
+        except Exception:
+            pass  # the click happened; whatever went wrong reading the page is not this tool's failure
         return "Clicked pay. Read the page to see what happened."
 
     def _tool_send_payment_qr(self, ref, total_inr):
-        self.gate.check_pay(total_inr)
+        self.gate.check_qr(total_inr)
+        if self.brief.resume and self._url() != self.brief.resume["order_url"]:
+            return "REFUSED: the earlier order's QR is on its own payment page, which this page is not."
         element = locate(self.page, ref)
         if element.evaluate("el => el.tagName.toLowerCase()") not in QR_TAGS:
             return f"REFUSED: [{ref}] is not the QR code image. Use the QR code element."
@@ -350,8 +422,18 @@ class BrowserAgent:
         png = element.screenshot()
         self.gate.mark_paid()  # the order exists once its QR does: this run must never pay again
         self.chat.send_payment_qr(png, int(total_inr))
+        self._note("qr_sent", int(total_inr))
         self.result.total_inr = int(total_inr)
         self._end("paid", f"Done: paid ₹{total_inr}. Your order is placed.")
+
+    def _is_qr_page(self, total_inr):
+        """The page send_payment_qr would accept: a QR-like element and the approved total shown."""
+        return self.page.locator(", ".join(sorted(QR_TAGS))).count() > 0 and _shows_amount(observe(self.page).text, total_inr)
+
+    def _note(self, event, *args):
+        """Writes a journal event. The journal never raises, and a run without one just skips this."""
+        if self.journal is not None:
+            getattr(self.journal, event)(*args)
 
     def _settle(self):
         try:
