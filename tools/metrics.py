@@ -39,12 +39,12 @@ def summarise(events_by_run):
     approved = approved_paid = 0
     steps_per_purchase = []
     statuses = {}
-    for events in events_by_run.values():
+    for run_id, events in events_by_run.items():
         status = _status(events)
         statuses[status or "unknown"] = statuses.get(status or "unknown", 0) + 1
         asked = [e for e in events if e.get("event") == "approval"]
         approvals_asked += len(asked)
-        totals.update(e.get("amount_inr") for e in asked)
+        totals.update((run_id, e.get("amount_inr")) for e in asked)  # a total is distinct within its run
         if any(e.get("kind") == "approve" for e in asked):
             approved += 1
             if status == "paid":

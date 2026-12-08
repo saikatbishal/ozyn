@@ -53,7 +53,12 @@ class Trace:
         self._write("brief", brief=brief)
 
     def step(self, tool, arguments, outcome, url):
-        self._write("step", tool=tool, arguments=arguments, outcome=self._clean(outcome)[:OUTCOME_CHARS], url=url)
+        if not self._on:
+            return
+        try:  # called from a finally: it must never replace the exception that is already on its way
+            self._write("step", tool=tool, arguments=arguments, outcome=self._clean(outcome)[:OUTCOME_CHARS], url=url)
+        except Exception:
+            self._on = False
 
     def approval(self, amount_inr, kind):
         self._write("approval", amount_inr=amount_inr, kind=kind)

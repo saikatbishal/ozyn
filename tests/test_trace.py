@@ -150,3 +150,10 @@ def test_a_trace_that_loses_its_file_turns_itself_off(tmp_path):
     trace.approval(1, "approve")
     assert trace.path is None
     trace.approval(2, "approve")  # still silent
+
+
+def test_step_never_raises_even_with_a_bad_outcome_or_when_off(tmp_path):
+    Trace("x", tmp_path).step("click", {}, None, None)  # not a string: still silent
+    off = Trace("x", tmp_path, enabled=False)
+    off.step("click", {}, None, None)
+    assert off.path is None
