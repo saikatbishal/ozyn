@@ -10,8 +10,23 @@ python -m tools.doctor                    # every line should say PASS
 python -m tools.demo                      # you play the user in the terminal; add --chaos price_bump
 ```
 
-The step-by-step check, with what you should see at each step, is in [docs/VERIFY.md](docs/VERIFY.md). The plan is in [docs/PLAN.md](docs/PLAN.md).
-Evals: `python -m evals.run` (they run headless by default; `OZYN_HEADLESS=0` shows the window). This code has not yet been run against a real model by its author, so run the evals yourself and use VERIFY.md when a scenario fails.
+Evals: `python -m evals.run`. They run headless by default; `OZYN_HEADLESS=0` shows the window. My own run
+passes all 12 public scenarios on Claude Sonnet 5.5 and is committed as `eval_results.json`. Model costs are
+yours, so start with one scenario (`--only buy_milk`) before the full set.
+
+The step-by-step check, with what you should see at each step, is in [docs/VERIFY.md](docs/VERIFY.md), and it
+is also where to look when a scenario fails.
+
+## What to read
+
+| Document | What it is |
+| --- | --- |
+| [docs/DESIGN.md](docs/DESIGN.md) | The design note: the contract, the state machine, and my answers to the five questions |
+| [docs/SKIPPED.md](docs/SKIPPED.md) | Everything I skipped and why |
+| [docs/AI_USAGE.md](docs/AI_USAGE.md) | Which models and tools I used, what each did, what went wrong, where I disagreed |
+| [docs/VERIFY.md](docs/VERIFY.md) | How to check the bot works, step by step |
+| [docs/PLAN.md](docs/PLAN.md) | The task-by-task plan I built from |
+| `eval_results.json` | My run of the 12 public scenarios |
 
 How it's built:
 
@@ -29,7 +44,6 @@ How it's built:
 | `tools/doctor.py` | `python -m tools.doctor [--offline]`: checks Python, packages, Chromium, key, model and shop |
 | `tools/demo.py` | `python -m tools.demo`: starts the shop and runs the agent with you as the user |
 | `tools/metrics.py` | `python -m tools.metrics`: the three production numbers from the traces |
-| `docs/VERIFY.md` | The checklist for checking the bot step by step |
 | `tests/test_guards.py` | Guards for failures A, B, C and the chat rules (no model, no browser) |
 | `tests/test_agent_plumbing.py` | Real Chromium against FreshCart with a scripted stand-in for the model, under each chaos switch |
 

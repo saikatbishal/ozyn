@@ -208,7 +208,7 @@ set.
 
 Two of these tests assert on the text of a prompt and a tool description, which is unusual and
 intentional: failures A and B were prompt edits, so a prompt edit is exactly what has to trip a wire.
-Below them sit 248 tests in all — the gate and desk branch by branch with no model, the browser tools
+Below them sit 248 test functions in all — the gate and desk branch by branch with no model, the browser tools
 against real Chromium, and `tests/test_failures.py` and `tests/test_recovery.py` running the shop's chaos
 switches in combination, since the hidden set combines them.
 

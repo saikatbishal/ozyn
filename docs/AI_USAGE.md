@@ -11,7 +11,7 @@ quote a prompt, it is what I actually typed, typos and all.
 | Building the agent (Tasks 1 to 10 in `docs/PLAN.md`) | Claude Fable 5.2 in a Claude Code cloud session                                                                                 | The stepwise plan, the code on each `feature/*` branch, the tests, the final review fixes, crash recovery |
 | Running it on my machine and fixing what broke         | Claude Code locally: Claude Sonnet 5.5 at first, then Claude Opus 5.5 (I switched with `/model` partway through)              | Setup, debugging real runs, the Sonnet 5.5 fixes, the loop fix, this report's first draft                   |
 | The agent itself at runtime                            | `claude-sonnet-5-5` (both `OZYN_MODEL` and `OZYN_FAST_MODEL`)                                                             | Planning the task, driving the browser, reading the user's replies                                          |
-| Checking the work                                      | `pytest` (292 tests, fake model), `python -m evals.run` (12 public scenarios, real model), `tools.doctor`, `tools.demo` | Unit and browser tests never call the model; the evals and demo do                                          |
+| Checking the work                                      | `pytest` (248 test functions, 292 cases with the parametrised ones; the model is faked), `python -m evals.run` (12 public scenarios, real model), `tools.doctor`, `tools.demo` | Unit and browser tests never call the model; the evals and demo do                                          |
 
 No agent libraries (Browser Use, Stagehand). The agent drives Playwright directly.
 
@@ -28,12 +28,74 @@ dependencies, the agent never touches the shop's data or `/mock/*`, no keyword r
 labels text, code acts on the label), paying only through `PaymentGate` for the exact approved total, and tests
 that never call the real model.
 
-> **TODO (me):** add the main prompts from the cloud session that shaped the plan and the
-> design, and anything I changed in Fable's plan before it started. The session is at the
-> `Claude-Session` link in the commit messages.
+**How that phase was actually run.** I did not write the code task by task myself. I asked for a structure
+and then steered it. Each of the ten tasks was written by one subagent working from a brief extracted from
+the plan, and then reviewed by a *separate* subagent that saw only the diff, the brief and the project's
+constraints — not the conversation that produced it. If the review found something, the first subagent was
+resumed to fix it, and the reviewer re-checked only its own findings. A ledger file tracked which tasks were
+done and which commits they produced, so the work survived the session losing context.
+
+That review step earned its place. Things it caught that I would otherwise have shipped:
+
+- **The payment gate only checked that "₹93" appeared somewhere on the page.** Line amounts appear on the
+  checkout page too, so a yes to a ₹68 line item could have released the real ₹93 pay button. The gate now
+  checks the amount against the control it is about to click.
+- **The browser ran with a visible window by default.** On a grader's Linux machine with no display, every
+  scenario would have failed. It now defaults to headless and the demo turns the window on.
+- **The metrics pooled distinct totals across all runs,** so two healthy runs that each asked once for ₹93
+  read as 2.0 approvals per total instead of 1.0 — the exact number that is supposed to detect failures A
+  and B. Worse, the test had locked the wrong behaviour in.
+- **A resumed run that restarted and then died again** left a journal pointing at the *old* order, so the
+  next retry would have told me the wrong thing about which order existed.
+- **My own prompt used a public eval reply as an example.** The guard test that scans `agent/` for text from
+  `evals/scenarios.json` caught "no problem, go ahead" sitting in the reply-labelling prompt — which is the
+  kind of thing that counts as hard-coding eval text and fails the submission automatically.
+
+**What I changed or added to the plan.** The ten-task plan was the AI's; the scope calls were mine. Crash
+recovery across runs was not in the original plan at all — the first version listed it as a deliberate
+omission, and I asked for it to be built, which became task 10 and the journal. I set the branch strategy
+(one branch per feature, stacked, merged into `staging` rather than straight to `main`). I also kept the
+`Co-Authored-By: Claude` trailers in every commit rather than stripping them: the history is the clearest
+evidence of how this was built, and this report would be worth less without it.
 
 **Local phase (Sonnet 5.5, then Opus 5.5).** This is where the code met a real model and my real laptop, and it is
 where most of the interesting failures happened.
+
+## The prompts behind the main decisions
+
+The cloud session is linked as `Claude-Session:` in every commit message, and the local session is the one I
+ran this report from. Those links only open for me, so here are the prompts that actually decided things,
+word for word as I typed them.
+
+| Decision | What I typed | What came out |
+| --- | --- | --- |
+| How to approach the problem at all | "read the problem statement and create a plan for how to approach this problem. what does the problem statement say and how do I solve it." | The reading that failures A, B and C are one bug — a decision living in prose — which is the argument the whole design note is built on |
+| How the work would be structured | "create a stepwise exhaustive list of things to complete. each one building on the other. create subagents to think and then write the code in the repository. create branches for each feature and push each feature on a separate branch. also, create unit tests and a document to check if the bot is working. the only thing I need to do is add the claude api key in the env and the project should work." | `docs/PLAN.md`, the ten branches, the subagent-plus-reviewer loop, and `docs/VERIFY.md` |
+| Scope: crash recovery | "can we build the crash recovery across runs" | Task 10: `agent/journal.py`, the resume path, and the gate's QR-only mode. It had been on the cut list until I asked |
+| Progress I could see | "cannot see any additions to the code" | Branches pushed as they finished instead of held locally. I could not review what I could not see |
+| Understanding what I had | "give me the list of things that have been done, in detail what each one accomplishes and how was it achieved with code" | The walkthrough I used to check the code did what the plan claimed |
+| Integration | "now merge all the branches to a staging/main branch" | `staging`, with one merge commit per feature branch |
+| Submission readiness | "before that check the current status of the project and tell me what else do I need to complete before submitting the project" | Found that `main` was still the starter repo and `eval_results.json` was git-ignored — both would have shipped broken |
+| The design note | "create a design note markdown file inside the repo. make it sound like a human written document. use 1st person wherever necessary." | `docs/DESIGN.md`, drafted by the AI from the code and reviewed by me (see below) |
+| This report | "add whatever is required in the AI_USAGE.md" | The section you are reading, plus the method and review-catch notes above |
+
+## Who wrote the documents
+
+Since you are grading the writing as well as the code, it should be clear what I typed and what I did not.
+
+- **`docs/DESIGN.md`, `docs/SKIPPED.md` and this report** were drafted by Claude from the code and from our
+  sessions, in my voice and at my direction, then read and corrected by me. The design note's argument, the
+  trade-offs it defends and the limits it admits are decisions I made and can defend; the sentences are
+  largely not mine.
+- **`docs/PLAN.md` and `docs/VERIFY.md`** are the AI's, written to my instructions and checked by me.
+- **The code and tests** are the AI's, task by task, under the plan and constraints above, reviewed by a
+  second AI and then by me running it.
+- **The numbers** in the design note (12/12 evals, 1.07 approvals per total, 95% of 21 approved purchases
+  paid, 11 steps median) are from my own runs on my machine, not estimates.
+
+I am stating this plainly because the alternative — letting polished prose imply hours of my own writing —
+is exactly the thing this report is supposed to prevent. What I will defend in a review call is every design
+decision, not the authorship of the paragraphs.
 
 ## What failed first, and how we fixed it
 
@@ -113,8 +175,8 @@ See the disagreement story below for how this went.
 None of these were in the original tests or the plan:
 
 - **The real model API changed under us.** Forced `tool_choice` and replaying thinking blocks both break on Sonnet
-  5.5. The plan's rule that "tests never call the real model" kept the suite fast and free, but it also meant 290
-  green tests said nothing about the real API. Only running against the real model found these.
+  5.5. The plan's rule that "tests never call the real model" kept the suite fast and free, but it also meant a
+  fully green suite said nothing about the real API. Only running against the real model found these.
 - **Loops that aren't exact repeats.** Stuck detection only counted the *same* call several times in a row.
   Alternating between two searches reset the counter every step.
 - **Trimming the history erased facts the model needed.** Older page views became "(older page view omitted)", so
